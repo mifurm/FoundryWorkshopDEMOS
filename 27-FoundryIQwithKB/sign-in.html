@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in | Foundry workshop</title>
+  <style>
+    :root { font: 16px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #18243a; background: #f3f6fb; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; min-width: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1.25rem; }
+    main { width: min(100%, 30rem); min-width: 0; padding: clamp(1.5rem, 5vw, 2.5rem); background: white; border: 1px solid #e0e6f0; border-radius: 1.25rem; box-shadow: 0 18px 48px #243d701a; }
+    .eyebrow { margin: 0 0 .55rem; color: #5263b8; font-size: .75rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { margin: 0; color: #1c2943; font-size: clamp(1.9rem, 5vw, 2.5rem); line-height: 1.1; letter-spacing: -.04em; }
+    p { color: #53617a; }
+    .providers { display: grid; gap: .7rem; margin: 1.5rem 0; }
+    .provider { display: flex; align-items: center; justify-content: center; min-height: 3.1rem; padding: .8rem 1rem; color: #3548a9; border: 1px solid #bcc8da; border-radius: .7rem; font-weight: 750; text-align: center; text-decoration: none; }
+    .provider.primary { color: white; background: #4b5fc6; border-color: #4b5fc6; }
+    .provider:hover { background: #f1f4ff; }
+    .provider.primary:hover { background: #384ba9; }
+    .provider:focus-visible { outline: 3px solid #5574ee; outline-offset: 3px; }
+    .note { padding: .9rem 1rem; border-radius: .7rem; background: #eaf0fb; font-size: .9rem; }
+    .small { margin-bottom: 0; font-size: .85rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="eyebrow">Foundry workshop / Learning studio</p>
+    <h1>Welcome. Let's learn together.</h1>
+    <p>Choose an account to explore the labs, diagrams and guides.</p>
+    <div class="providers">
+      <a class="provider primary" href="/.auth/login/aad?post_login_redirect_uri=%2F">Continue with Microsoft or email</a>
+      <a class="provider" href="/student/login"{{STUDENT_HIDDEN}}>Use classroom username and password</a>
+      <a class="provider" id="google-login" href="/.auth/login/google?post_login_redirect_uri=%2F"{{GOOGLE_HIDDEN}}>Continue with Google</a>
+      <a class="provider" id="facebook-login" href="/.auth/login/facebook?post_login_redirect_uri=%2F"{{FACEBOOK_HIDDEN}}>Continue with Facebook</a>
+    </div>
+    <p class="small">For email sign-up, follow the sign-up or sign-in options on the Microsoft page. Available options depend on the workshop's identity setup.</p>
+    <p class="note"><strong>Viewer access:</strong> browse the workshop and try the local concepts exercise. Live Azure exercises and shared results are available to the presenter.</p>
+  </main>
+</body>
+</html>

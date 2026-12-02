@@ -4,19 +4,24 @@ import argparse
 import asyncio
 import base64
 from datetime import datetime, timezone
+from hashlib import sha256
+from hmac import compare_digest
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+from secrets import token_urlsafe
 import sqlite3
 import subprocess
 import sys
 from threading import Lock, Thread
-from time import perf_counter, time
+from time import monotonic, perf_counter, time
 import traceback
 from types import SimpleNamespace
+from urllib.parse import parse_qs
 from uuid import uuid4
 
 from azure.ai.projects import AIProjectClient
@@ -35,6 +40,11 @@ HERE = Path(__file__).resolve().parent
 operation = Lock()
 job_lock = Lock()
 job_write_error = None
+STUDENT_COOKIE = "workshop_student"
+STUDENT_SESSION_SECONDS = 4 * 60 * 60
+student_lock = Lock()
+student_sessions: dict[str, float] = {}
+student_failures: list[float] = []
 LAB_GUIDES = {
     "9": "9-agent-red-teaming",
     "10": "10-fine-tuning",
@@ -1159,19 +1169,32 @@ def fundamentals() -> dict:
     }
 
 
-def hosted_presenter(headers) -> str:
-    tenant = os.environ.get("UI_PRESENTER_TENANT_ID", "").strip()
-    allowed = os.environ.get("UI_PRESENTER_OBJECT_ID", "").strip()
-    if not tenant or not allowed:
-        raise RuntimeError("Configure the hosted presenter's tenant and object IDs.")
+def hosted_principal(headers) -> dict:
     encoded = headers.get("X-MS-CLIENT-PRINCIPAL", "")
     try:
         if not isinstance(encoded, str) or len(encoded) > 32768:
             raise ValueError("Invalid principal header")
         principal = json.loads(base64.b64decode(encoded, validate=True))
+        if principal["auth_typ"] not in ("aad", "google", "facebook"):
+            raise ValueError("Unsupported identity provider")
         claims = principal["claims"]
         if not isinstance(claims, list) or not all(isinstance(claim, dict) for claim in claims):
             raise ValueError("Invalid principal claims")
+    except (ValueError, TypeError, KeyError) as error:
+        raise ApprovalPermissionError("The authenticated identity claims are missing or invalid.") from error
+    return principal
+
+
+def hosted_identity(headers) -> tuple[str, str]:
+    tenant = os.environ.get("UI_PRESENTER_TENANT_ID", "").strip()
+    allowed = os.environ.get("UI_PRESENTER_OBJECT_ID", "").strip()
+    if not tenant or not allowed:
+        raise RuntimeError("Configure the hosted presenter's tenant and object IDs.")
+    principal = hosted_principal(headers)
+    if principal["auth_typ"] != "aad":
+        raise ApprovalPermissionError("The presenter must sign in with the configured Entra identity.")
+    claims = principal["claims"]
+    try:
         object_ids = {claim.get("val", "").lower() for claim in claims
                       if claim.get("typ") in ("oid", "http://schemas.microsoft.com/identity/claims/objectidentifier")
                       and isinstance(claim.get("val"), str)}
@@ -1179,10 +1202,17 @@ def hosted_presenter(headers) -> str:
                       if claim.get("typ") in ("tid", "http://schemas.microsoft.com/identity/claims/tenantid")
                       and isinstance(claim.get("val"), str)}
     except (ValueError, TypeError, KeyError) as error:
-        raise ApprovalPermissionError("The authenticated presenter claims are missing or invalid.") from error
-    if object_ids != {allowed.lower()} or tenant_ids != {tenant.lower()}:
+        raise ApprovalPermissionError("The authenticated identity claims are missing or invalid.") from error
+    if len(object_ids) != 1 or "" in object_ids or tenant_ids != {tenant.lower()}:
+        raise ApprovalPermissionError("The authenticated tenant or user identity is missing or invalid.")
+    return tenant.lower(), next(iter(object_ids))
+
+
+def hosted_presenter(headers) -> str:
+    tenant, object_id = hosted_identity(headers)
+    if object_id != os.environ["UI_PRESENTER_OBJECT_ID"].strip().lower():
         raise ApprovalPermissionError("The authenticated presenter identity is missing or does not match.")
-    return f"{tenant.lower()}/{allowed.lower()}"
+    return f"{tenant}/{object_id}"
 
 
 def approval_actor(headers, credential, lab) -> str:
@@ -1238,7 +1268,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'")
         self.end_headers()
         self.wfile.write(data)
 
@@ -1253,31 +1283,218 @@ class Handler(BaseHTTPRequestHandler):
             None, *(f"http://{host}" for host in hosts),
         )
 
+    def role(self) -> str | None:
+        if os.environ.get("UI_AZURE_HOSTED") != "1":
+            return "presenter"
+        try:
+            principal = hosted_principal(self.headers)
+            if principal["auth_typ"] in ("google", "facebook"):
+                provider_flag = f"UI_SOCIAL_{principal['auth_typ'].upper()}_ENABLED"
+                if os.environ.get(provider_flag) != "1":
+                    self.respond(403, b'{"error":"This sign-in provider is not enabled."}')
+                    return None
+                identity = self.headers.get("X-MS-CLIENT-PRINCIPAL-ID", "")
+                if not isinstance(identity, str) or not identity.strip() or len(identity) > 32768:
+                    raise ApprovalPermissionError("The authenticated identity is missing or invalid.")
+                role = "viewer"
+            else:
+                _, object_id = hosted_identity(self.headers)
+                role = "presenter" if object_id == os.environ["UI_PRESENTER_OBJECT_ID"].strip().lower() else "viewer"
+        except ApprovalPermissionError as error:
+            self.respond(401, json.dumps({"error": str(error)}).encode())
+            return None
+        except RuntimeError as error:
+            traceback.print_exc()
+            self.respond(503, json.dumps({"error": str(error)}).encode())
+            return None
+        if role == "viewer" and os.environ.get("UI_ALLOW_AUTHENTICATED_VIEWERS") != "1":
+            self.respond(403, b'{"error":"Viewer access is not enabled."}')
+            return None
+        return role
+
+    def sign_in_page(self) -> None:
+        try:
+            page = (HERE / "sign-in.html").read_bytes()
+            providers = (
+                ("Google", "UI_SOCIAL_GOOGLE_ENABLED", "UI_SOCIAL_GOOGLE_CLIENT_ID",
+                 "UI_SOCIAL_GOOGLE_CLIENT_SECRET", b"{{GOOGLE_HIDDEN}}"),
+                ("Facebook", "UI_SOCIAL_FACEBOOK_ENABLED", "UI_SOCIAL_FACEBOOK_APP_ID",
+                 "UI_SOCIAL_FACEBOOK_APP_SECRET", b"{{FACEBOOK_HIDDEN}}"),
+            )
+            for name, flag, client_id, secret_name, marker in providers:
+                enabled = os.environ.get(flag) == "1"
+                secret = os.environ.get(secret_name, "").strip()
+                if enabled and (not os.environ.get(client_id, "").strip() or not secret
+                                or secret.lower().startswith("@microsoft.keyvault(")):
+                    raise RuntimeError(f"{name} sign-in is enabled but its credentials are not configured.")
+                page = page.replace(marker, b"" if enabled else b" hidden")
+            page = page.replace(b"{{STUDENT_HIDDEN}}",
+                                b"" if os.environ.get("UI_STUDENT_LOGIN_ENABLED") == "1" else b" hidden")
+            self.respond(200, page, "text/html; charset=utf-8")
+        except (OSError, RuntimeError) as error:
+            traceback.print_exc()
+            self.respond(503, json.dumps({"error": str(error)}).encode())
+
+    def student_login_page(self, status: int = 200, message: bytes = b"") -> None:
+        page = (HERE / "student-login.html").read_bytes()
+        self.respond(status, page.replace(b"{{LOGIN_ERROR}}", message), "text/html; charset=utf-8")
+
+    def student_redirect(self, location: str, token: str | None = None) -> None:
+        self.send_response(303)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        if token is not None:
+            max_age = STUDENT_SESSION_SECONDS if token else 0
+            secure = "; Secure" if os.environ.get("UI_AZURE_HOSTED") == "1" else ""
+            self.send_header("Set-Cookie", f"{STUDENT_COOKIE}={token}; Path=/student/; Max-Age={max_age}; HttpOnly; SameSite=Strict{secure}")
+        self.end_headers()
+
+    def student_request(self, method: str) -> None:
+        if os.environ.get("UI_STUDENT_LOGIN_ENABLED") != "1":
+            self.respond(404, b'{"error":"Classroom sign-in is not enabled."}')
+            return
+        username = os.environ.get("UI_STUDENT_USERNAME", "student")
+        password = os.environ.get("UI_STUDENT_PASSWORD", "")
+        if (not re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", username)
+                or not 12 <= len(password) <= 128 or not password.strip()
+                or password.lower().startswith("@microsoft.keyvault(")):
+            self.respond(503, b'{"error":"Classroom sign-in is not configured. Contact the presenter."}')
+            return
+
+        path = self.path.removeprefix("/student")
+        if method == "POST" and self.headers.get("Origin") is None:
+            self.respond(403, b'{"error":"Same-origin request required."}')
+            return
+        cookies = SimpleCookie()
+        try:
+            cookies.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            self.respond(400, b'{"error":"Invalid session cookie."}')
+            return
+        token = cookies[STUDENT_COOKIE].value if STUDENT_COOKIE in cookies else ""
+        with student_lock:
+            signed_in = student_sessions.get(token, 0) > monotonic()
+        if path == "/login":
+            if method == "GET":
+                if signed_in:
+                    self.student_redirect("/student/")
+                else:
+                    self.student_login_page()
+            else:
+                self.student_sign_in(username, password, token)
+            return
+        if path == "/logout" and method == "POST":
+            with student_lock:
+                student_sessions.pop(token, None)
+            self.student_redirect("/student/login", "")
+            return
+        if not signed_in:
+            if method == "GET" and path in ("", "/"):
+                self.student_redirect("/student/login")
+            else:
+                self.respond(401, b'{"error":"Classroom sign-in required."}')
+            return
+
+        # Excluded App Service paths never consult identity headers or enter presenter handlers.
+        if method == "POST" and path == "/api/basics":
+            self.exercise_post(path, "viewer")
+        elif method == "GET" and path == "/api/session":
+            self.respond(200, b'{"hosted":true,"role":"viewer"}')
+        elif method == "GET" and path == "":
+            self.student_redirect("/student/")
+        elif method == "GET" and (
+            path in ("/", "/images/clear.png", "/images/ambiguous.png", "/voice/turn.wav")
+            or path.startswith(("/guides/", "/invoices/"))
+        ):
+            self.workshop_get(path, "viewer")
+        else:
+            self.respond(403, b'{"error":"This resource is available to the presenter only."}')
+
+    def student_sign_in(self, username: str, password: str, old_token: str) -> None:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= length <= 4096 or self.headers.get_content_type() != "application/x-www-form-urlencoded":
+                raise ValueError("Invalid classroom form")
+            fields = parse_qs(self.rfile.read(length).decode("ascii"), max_num_fields=2,
+                              strict_parsing=True, errors="strict")
+            if set(fields) != {"username", "password"}:
+                raise ValueError("Invalid classroom fields")
+        except ValueError:
+            self.student_login_page(400, b"Enter the classroom username and password.")
+            return
+        username_ok = compare_digest(fields["username"][0].encode(), username.encode())
+        password_ok = compare_digest(sha256(fields["password"][0].encode()).digest(),
+                                     sha256(password.encode()).digest())
+        with student_lock:
+            now = monotonic()
+            student_failures[:] = [attempt for attempt in student_failures if now - attempt < 60]
+            if len(student_failures) >= 30:
+                status = 429
+            elif not (username_ok and password_ok):
+                student_failures.append(now)
+                status = 401
+            else:
+                for expired in [key for key, deadline in student_sessions.items() if deadline <= now]:
+                    del student_sessions[expired]
+                student_sessions.pop(old_token, None)
+                if len(student_sessions) >= 1024:
+                    status = 503
+                else:
+                    token = token_urlsafe(32)
+                    student_sessions[token] = now + STUDENT_SESSION_SECONDS
+                    status = 303
+        if status == 303:
+            self.student_redirect("/student/", token)
+        else:
+            self.student_login_page(status, {
+                401: b"The classroom username or password was not accepted.",
+                429: b"Too many attempts. Wait a minute and try again.",
+                503: b"The classroom session limit has been reached. Contact the presenter.",
+            }[status])
+
     def do_GET(self) -> None:
         if not self.allowed():
             self.respond(403, b'{"error":"Loopback origin required"}')
-        elif self.path == "/":
+            return
+        if self.path == "/student" or self.path.startswith("/student/"):
+            self.student_request("GET")
+            return
+        if self.path == "/sign-in":
+            self.sign_in_page()
+            return
+        role = self.role()
+        if role is None:
+            return
+        self.workshop_get(self.path, role)
+
+    def workshop_get(self, path: str, role: str) -> None:
+        if path == "/api/session":
+            self.respond(200, json.dumps({"hosted": os.environ.get("UI_AZURE_HOSTED") == "1", "role": role}).encode())
+        elif role == "viewer" and (path == "/api/job" or (path.startswith("/voice/") and path != "/voice/turn.wav")):
+            self.respond(403, b'{"error":"Background results are available to the presenter only."}')
+        elif path == "/":
             self.respond(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
-        elif self.path in ("/images/clear.png", "/images/ambiguous.png"):
-            self.respond(200, (HERE.parent / "26-multimodal" / self.path.lstrip("/")).read_bytes(), "image/png")
-        elif self.path.startswith("/guides/"):
-            number = self.path.removeprefix("/guides/")
+        elif path in ("/images/clear.png", "/images/ambiguous.png"):
+            self.respond(200, (HERE.parent / "26-multimodal" / path.lstrip("/")).read_bytes(), "image/png")
+        elif path.startswith("/guides/"):
+            number = path.removeprefix("/guides/")
             if number not in LAB_GUIDES:
                 self.respond(404, b'{"error":"Not found"}')
             else:
                 self.respond(200, (HERE.parent / LAB_GUIDES[number] / "README.md").read_bytes(),
                              "text/plain; charset=utf-8")
-        elif self.path.startswith("/invoices/"):
-            document_id = self.path.removeprefix("/invoices/").removesuffix(".pdf")
+        elif path.startswith("/invoices/"):
+            document_id = path.removeprefix("/invoices/").removesuffix(".pdf")
             lab = load_demo("34-document-intelligence")
-            if self.path != f"/invoices/{document_id}.pdf" or document_id not in lab.EXPECTED:
+            if path != f"/invoices/{document_id}.pdf" or document_id not in lab.EXPECTED:
                 self.respond(404, b'{"error":"Not found"}')
             else:
                 self.respond(200, (lab.HERE / "samples" / f"{document_id}.pdf").read_bytes(), "application/pdf")
-        elif self.path == "/voice/turn.wav":
+        elif path == "/voice/turn.wav":
             self.respond(200, (HERE.parent / "40-voice-agent" / "assets" / "turn.wav").read_bytes(), "audio/wav")
-        elif self.path.startswith("/voice/"):
-            match = re.fullmatch(r"/voice/([a-f0-9]{32})/(reply|conversation)\.wav", self.path)
+        elif path.startswith("/voice/"):
+            match = re.fullmatch(r"/voice/([a-f0-9]{32})/(reply|conversation)\.wav", path)
             try:
                 with job_lock:
                     job = read_job()
@@ -1285,15 +1502,15 @@ class Handler(BaseHTTPRequestHandler):
                         or job.get("id") != match[1]):
                     self.respond(404, b'{"error":"Not found"}')
                 else:
-                    path = job_path().parent / "voice" / match[1] / f"{match[2]}.wav"
-                    if not path.is_file():
+                    audio_path = job_path().parent / "voice" / match[1] / f"{match[2]}.wav"
+                    if not audio_path.is_file():
                         self.respond(404, b'{"error":"Not found"}')
                     else:
-                        self.respond(200, path.read_bytes(), "audio/wav")
+                        self.respond(200, audio_path.read_bytes(), "audio/wav")
             except (OSError, RuntimeError) as error:
                 traceback.print_exc()
                 self.respond(502, json.dumps({"error": str(error)}).encode())
-        elif self.path == "/api/job":
+        elif path == "/api/job":
             try:
                 with job_lock:
                     job = read_job()
@@ -1308,6 +1525,12 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed():
             self.respond(403, b'{"error":"Loopback origin required"}')
             return
+        if self.path == "/student" or self.path.startswith("/student/"):
+            self.student_request("POST")
+            return
+        role = self.role()
+        if role is None:
+            return
         if self.path not in ("/api/ask", "/api/skills", "/api/basics", "/api/router", "/api/decision",
                              "/api/safety", "/api/structured", "/api/receipt", "/api/conversation",
                              "/api/workflow", "/api/web-search", "/api/orchestration", "/api/injection",
@@ -1321,7 +1544,13 @@ class Handler(BaseHTTPRequestHandler):
                              "/api/native-memory"):
             self.respond(404, b'{"error":"Not found"}')
             return
-        if not operation.acquire(blocking=False):
+        if role == "viewer" and self.path != "/api/basics":
+            self.respond(403, b'{"error":"This exercise is available to the presenter only."}')
+            return
+        self.exercise_post(self.path, role)
+
+    def exercise_post(self, path: str, role: str) -> None:
+        if role == "presenter" and not operation.acquire(blocking=False):
             self.respond(409, b'{"error":"Another question is running"}')
             return
         handed_off = False
@@ -1332,7 +1561,15 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError("Expected a JSON object")
-            if self.path == "/api/basics":
+            if role == "viewer":
+                if data.get("mode") != "concepts":
+                    self.respond(403, b'{"error":"This exercise is available to the presenter only."}')
+                    return
+                temperature, top_p = data.get("temperature", 1), data.get("top_p", 1)
+                if (type(temperature) not in (int, float) or type(top_p) not in (int, float)
+                        or not (temperature == 0 or 0.1 <= temperature <= 2) or not 0.01 <= top_p <= 1):
+                    raise ValueError("Use temperature 0 or 0.1-2, and top-p 0.01-1.")
+            if path == "/api/basics":
                 result = model_basics(data)
             elif self.path == "/api/router":
                 result = route_model(data)
@@ -1450,7 +1687,7 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             self.respond(502, json.dumps({"error": str(error)}).encode())
         finally:
-            if not handed_off:
+            if role == "presenter" and not handed_off:
                 operation.release()
 
 

@@ -10,6 +10,7 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import urlencode
 
 import ui
 
@@ -28,13 +29,28 @@ class UITests(unittest.TestCase):
         cls.server.server_close()
 
     def request(self, method, path, body=None, headers=None):
+        status, data, _ = self.request_details(method, path, body, headers)
+        return status, data
+
+    def request_details(self, method, path, body=None, headers=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port)
         try:
             connection.request(method, path, body, headers or {})
             response = connection.getresponse()
-            return response.status, response.read()
+            return response.status, response.read(), dict(response.getheaders())
         finally:
             connection.close()
+
+    @staticmethod
+    def hosted_headers(oid="presenter", tid="tenant", provider="aad"):
+        payload = {"auth_typ": provider, "claims": [
+            {"typ": "http://schemas.microsoft.com/identity/claims/objectidentifier", "val": oid},
+            {"typ": "http://schemas.microsoft.com/identity/claims/tenantid", "val": tid},
+        ]}
+        return {
+            "Host": "lab.azurewebsites.net",
+            "X-MS-CLIENT-PRINCIPAL": base64.b64encode(json.dumps(payload).encode()).decode(),
+        }
 
     def test_ui_and_valid_question(self):
         status, page = self.request("GET", "/")
@@ -136,12 +152,202 @@ class UITests(unittest.TestCase):
         self.assertIn("retrieval failed", json.loads(body)["error"])
 
     def test_hosted_mode_rejects_other_hosts_and_origins(self):
-        with patch.dict(os.environ, {"UI_AZURE_HOSTED": "1", "WEBSITE_HOSTNAME": "lab.azurewebsites.net"}):
-            headers = {"Host": "lab.azurewebsites.net", "Origin": "https://lab.azurewebsites.net"}
+        with patch.dict(os.environ, {"UI_AZURE_HOSTED": "1", "WEBSITE_HOSTNAME": "lab.azurewebsites.net",
+                                     "UI_PRESENTER_TENANT_ID": "tenant", "UI_PRESENTER_OBJECT_ID": "presenter"}):
+            headers = {**self.hosted_headers(), "Origin": "https://lab.azurewebsites.net"}
             self.assertEqual(self.request("GET", "/", headers=headers)[0], 200)
             headers["Origin"] = "https://evil.example"
             self.assertEqual(self.request("GET", "/", headers=headers)[0], 403)
             self.assertEqual(self.request("GET", "/")[0], 403)
+
+    def test_hosted_viewers_can_browse_and_use_only_local_concepts(self):
+        with patch.dict(os.environ, {"UI_AZURE_HOSTED": "1", "WEBSITE_HOSTNAME": "lab.azurewebsites.net",
+                                     "UI_PRESENTER_TENANT_ID": "tenant", "UI_PRESENTER_OBJECT_ID": "presenter",
+                                     "UI_ALLOW_AUTHENTICATED_VIEWERS": "1"}):
+            viewer = self.hosted_headers("viewer")
+            status, body = self.request("GET", "/api/session", headers=viewer)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body), {"hosted": True, "role": "viewer"})
+            self.assertEqual(self.request("GET", "/", headers=viewer)[0], 200)
+            self.assertEqual(self.request("GET", "/guides/31", headers=viewer)[0], 200)
+            self.assertEqual(self.request("GET", "/voice/turn.wav", headers=viewer)[0], 200)
+            self.assertEqual(self.request("GET", "/api/job", headers=viewer)[0], 403)
+            self.assertEqual(self.request("GET", "/voice/" + "a" * 32 + "/reply.wav", headers=viewer)[0], 403)
+            with patch("ui.ask") as ask:
+                self.assertEqual(self.request("POST", "/api/ask", '{"question":"hi"}', viewer)[0], 403)
+                ask.assert_not_called()
+            for path in ("/api/fine-tuning", "/api/monitoring-info", "/api/native-memory"):
+                with self.subTest(path=path):
+                    self.assertEqual(self.request("POST", path, "{}", viewer)[0], 403)
+            for mode in ("sampling", "compare", "batch"):
+                with self.subTest(mode=mode), patch("ui.ManagedIdentityCredential") as credential:
+                    self.assertEqual(self.request("POST", "/api/basics", json.dumps({"mode": mode}), viewer)[0], 403)
+                    credential.assert_not_called()
+            for temperature in (5e-324, 10**400, True):
+                with self.subTest(temperature=temperature):
+                    body = json.dumps({"mode": "concepts", "temperature": temperature})
+                    self.assertEqual(self.request("POST", "/api/basics", body, viewer)[0], 400)
+            ui.operation.acquire()
+            try:
+                status, body = self.request("POST", "/api/basics", '{"mode":"concepts"}', viewer)
+                self.assertEqual(status, 200)
+                self.assertIn("temperature_distribution", json.loads(body))
+            finally:
+                ui.operation.release()
+            with patch.dict(os.environ, {"UI_ALLOW_AUTHENTICATED_VIEWERS": "0"}):
+                self.assertEqual(self.request("GET", "/", headers=viewer)[0], 403)
+                self.assertEqual(self.request("POST", "/api/basics", '{"mode":"concepts"}', viewer)[0], 403)
+
+    def test_hosted_access_requires_a_valid_tenant_principal_and_preserves_presenter(self):
+        with patch.dict(os.environ, {"UI_AZURE_HOSTED": "1", "WEBSITE_HOSTNAME": "lab.azurewebsites.net",
+                                     "UI_PRESENTER_TENANT_ID": "tenant", "UI_PRESENTER_OBJECT_ID": "presenter",
+                                     "UI_SOCIAL_GOOGLE_ENABLED": "1"}):
+            invalid_headers = (
+                {"Host": "lab.azurewebsites.net"},
+                {"Host": "lab.azurewebsites.net", "X-MS-CLIENT-PRINCIPAL": "invalid"},
+                self.hosted_headers("presenter", "other"),
+                self.hosted_headers("presenter", "tenant", "google"),
+                self.hosted_headers("", "tenant"),
+            )
+            for headers in invalid_headers:
+                with self.subTest(headers=headers):
+                    self.assertEqual(self.request("GET", "/", headers=headers)[0], 401)
+                    self.assertEqual(self.request("POST", "/api/ask", '{"question":"hi"}', headers)[0], 401)
+            presenter = self.hosted_headers()
+            self.assertEqual(json.loads(self.request("GET", "/api/session", headers=presenter)[1]),
+                             {"hosted": True, "role": "presenter"})
+            with patch("ui.ask", return_value="answer") as ask:
+                self.assertEqual(self.request("POST", "/api/ask", '{"question":"hi"}', presenter)[0], 200)
+                ask.assert_called_once_with("hi")
+
+    def test_conflicting_entra_claims_do_not_authorize_a_presenter(self):
+        with patch.dict(os.environ, {"UI_AZURE_HOSTED": "1", "WEBSITE_HOSTNAME": "lab.azurewebsites.net",
+                                     "UI_PRESENTER_TENANT_ID": "tenant", "UI_PRESENTER_OBJECT_ID": "presenter"}):
+            for claim_type, value in (("oid", "another-user"), ("tid", "another-tenant")):
+                with self.subTest(claim_type=claim_type):
+                    headers = self.hosted_headers()
+                    principal = json.loads(base64.b64decode(headers["X-MS-CLIENT-PRINCIPAL"]))
+                    principal["claims"].append({"typ": claim_type, "val": value})
+                    headers["X-MS-CLIENT-PRINCIPAL"] = base64.b64encode(json.dumps(principal).encode()).decode()
+                    self.assertEqual(self.request("GET", "/api/session", headers=headers)[0], 401)
+                    with self.assertRaises(ui.ApprovalPermissionError):
+                        ui.hosted_presenter(headers)
+
+    def test_social_principals_are_viewers_even_with_presenter_like_claims(self):
+        with patch.dict(os.environ, {"UI_AZURE_HOSTED": "1", "WEBSITE_HOSTNAME": "lab.azurewebsites.net",
+                                     "UI_PRESENTER_TENANT_ID": "tenant", "UI_PRESENTER_OBJECT_ID": "presenter",
+                                     "UI_ALLOW_AUTHENTICATED_VIEWERS": "1", "UI_SOCIAL_GOOGLE_ENABLED": "1",
+                                     "UI_SOCIAL_FACEBOOK_ENABLED": "1"}):
+            for provider in ("google", "facebook"):
+                with self.subTest(provider=provider):
+                    headers = {**self.hosted_headers(provider=provider), "X-MS-CLIENT-PRINCIPAL-ID": "social-user"}
+                    status, body = self.request("GET", "/api/session", headers=headers)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(json.loads(body), {"hosted": True, "role": "viewer"})
+                    self.assertEqual(self.request("POST", "/api/ask", '{"question":"hi"}', headers)[0], 403)
+                    with self.assertRaises(ui.ApprovalPermissionError):
+                        ui.hosted_presenter(headers)
+                    with patch.dict(os.environ, {f"UI_SOCIAL_{provider.upper()}_ENABLED": "0"}):
+                        self.assertEqual(self.request("GET", "/", headers=headers)[0], 403)
+                    with patch.dict(os.environ, {"UI_ALLOW_AUTHENTICATED_VIEWERS": "0"}):
+                        self.assertEqual(self.request("GET", "/", headers=headers)[0], 403)
+
+    def test_public_sign_in_page_shows_only_configured_social_providers(self):
+        environment = {
+            "UI_AZURE_HOSTED": "1", "WEBSITE_HOSTNAME": "lab.azurewebsites.net",
+            "UI_PRESENTER_TENANT_ID": "tenant", "UI_PRESENTER_OBJECT_ID": "presenter",
+            "UI_SOCIAL_GOOGLE_ENABLED": "1", "UI_SOCIAL_GOOGLE_CLIENT_ID": "configured-id",
+            "UI_SOCIAL_GOOGLE_CLIENT_SECRET": "configured-secret",
+            "UI_SOCIAL_FACEBOOK_ENABLED": "0",
+        }
+        with patch.dict(os.environ, environment):
+            status, body = self.request("GET", "/sign-in", headers={"Host": "lab.azurewebsites.net"})
+            self.assertEqual(status, 200)
+            self.assertIn(b'href="/.auth/login/aad?post_login_redirect_uri=%2F"', body)
+            self.assertIn(b'id="google-login" href="/.auth/login/google?post_login_redirect_uri=%2F"', body)
+            self.assertIn(b'id="facebook-login" href="/.auth/login/facebook?post_login_redirect_uri=%2F" hidden', body)
+            self.assertNotIn(b"configured-secret", body)
+            self.assertEqual(self.request("GET", "/", headers={"Host": "lab.azurewebsites.net"})[0], 401)
+        with patch.dict(os.environ, {**environment, "UI_SOCIAL_GOOGLE_CLIENT_SECRET": ""}):
+            status, body = self.request("GET", "/sign-in", headers={"Host": "lab.azurewebsites.net"})
+            self.assertEqual(status, 503)
+            self.assertIn("Google", json.loads(body)["error"])
+        facebook = {**environment, "UI_SOCIAL_FACEBOOK_ENABLED": "1",
+                    "UI_SOCIAL_FACEBOOK_APP_ID": "configured-id", "UI_SOCIAL_FACEBOOK_APP_SECRET": "configured-secret"}
+        with patch.dict(os.environ, facebook):
+            status, body = self.request("GET", "/sign-in", headers={"Host": "lab.azurewebsites.net"})
+            self.assertEqual(status, 200)
+            self.assertIn(b'id="facebook-login" href="/.auth/login/facebook?post_login_redirect_uri=%2F">', body)
+        with patch.dict(os.environ, {**facebook, "UI_SOCIAL_FACEBOOK_APP_SECRET": "@Microsoft.KeyVault(SecretUri=x)"}):
+            status, body = self.request("GET", "/sign-in", headers={"Host": "lab.azurewebsites.net"})
+            self.assertEqual(status, 503)
+            self.assertIn("Facebook", json.loads(body)["error"])
+
+    def test_classroom_login_does_not_grant_presenter_access(self):
+        form_headers = {"Host": "lab.azurewebsites.net", "Origin": "https://lab.azurewebsites.net",
+                        "Content-Type": "application/x-www-form-urlencoded"}
+        form_body = urlencode({"username": "student", "password": "test only sample phrase"})
+        with patch.dict(os.environ, {"UI_AZURE_HOSTED": "1", "WEBSITE_HOSTNAME": "lab.azurewebsites.net",
+                                     "UI_STUDENT_LOGIN_ENABLED": "1", "UI_STUDENT_USERNAME": "student",
+                                     "UI_STUDENT_PASSWORD": "test only sample phrase",
+                                     "UI_ALLOW_AUTHENTICATED_VIEWERS": "0",
+                                     "UI_PRESENTER_TENANT_ID": "tenant", "UI_PRESENTER_OBJECT_ID": "presenter"}), \
+                patch("ui.student_sessions", {}), patch("ui.student_failures", []):
+            status, page = self.request("GET", "/student/login", headers=form_headers)
+            self.assertEqual(status, 200)
+            self.assertIn(b'action="/student/login"', page)
+            self.assertNotIn(b"test only sample phrase", page)
+            self.assertEqual(self.request("GET", "/student/api/session", headers=self.hosted_headers())[0], 401)
+            status, _, headers = self.request_details("POST", "/student/login", form_body, form_headers)
+            self.assertEqual((status, headers["Location"]), (303, "/student/"))
+            cookie = headers["Set-Cookie"]
+            for attribute in ("Path=/student/", "HttpOnly", "Secure", "SameSite=Strict"):
+                self.assertIn(attribute, cookie)
+            student = {**form_headers, "Cookie": cookie.split(";", 1)[0]}
+            status, body = self.request("GET", "/student/api/session", headers=student)
+            self.assertEqual((status, json.loads(body)["role"]), (200, "viewer"))
+            for path in ("/student/", "/student/guides/31", "/student/images/clear.png", "/student/voice/turn.wav"):
+                self.assertEqual(self.request("GET", path, headers=student)[0], 200)
+            status, body = self.request("POST", "/student/api/basics", '{"mode":"concepts"}', student)
+            self.assertEqual(status, 200)
+            self.assertIn("temperature_distribution", json.loads(body))
+            for path in ("/student/api/job", "/student/voice/" + "a" * 32 + "/reply.wav"):
+                self.assertEqual(self.request("GET", path, headers=student)[0], 403)
+            with patch("ui.ask") as ask, patch("ui.ManagedIdentityCredential") as credential:
+                self.assertEqual(self.request("POST", "/student/api/ask", "{}", student)[0], 403)
+                self.assertEqual(self.request("POST", "/student/api/basics", '{"mode":"batch"}', student)[0], 403)
+                self.assertEqual(self.request("POST", "/api/ask", "{}", student)[0], 401)
+                ask.assert_not_called()
+                credential.assert_not_called()
+            self.assertEqual(json.loads(self.request("GET", "/api/session", headers=self.hosted_headers())[1])["role"],
+                             "presenter")
+            with patch("ui.monotonic", return_value=ui.monotonic() + ui.STUDENT_SESSION_SECONDS + 1):
+                self.assertEqual(self.request("GET", "/student/api/session", headers=student)[0], 401)
+            status, _, headers = self.request_details("POST", "/student/logout", headers=student)
+            self.assertEqual((status, headers["Location"]), (303, "/student/login"))
+            self.assertIn("Max-Age=0", headers["Set-Cookie"])
+            self.assertEqual(self.request("GET", "/student/api/session", headers=student)[0], 401)
+
+    def test_classroom_login_fails_closed_and_limits_attempts(self):
+        headers = {"Host": "lab.azurewebsites.net", "Origin": "https://lab.azurewebsites.net",
+                   "Content-Type": "application/x-www-form-urlencoded"}
+        body = urlencode({"username": "student", "password": "wrong"})
+        with patch.dict(os.environ, {"UI_AZURE_HOSTED": "1", "WEBSITE_HOSTNAME": "lab.azurewebsites.net",
+                                     "UI_STUDENT_LOGIN_ENABLED": "0", "UI_STUDENT_USERNAME": "student",
+                                     "UI_STUDENT_PASSWORD": ""}), \
+                patch("ui.student_sessions", {}), patch("ui.student_failures", []):
+            self.assertEqual(self.request("GET", "/student/login", headers=headers)[0], 404)
+            with patch.dict(os.environ, {"UI_STUDENT_LOGIN_ENABLED": "1"}):
+                self.assertEqual(self.request("GET", "/student/login", headers=headers)[0], 503)
+                with patch.dict(os.environ, {"UI_STUDENT_PASSWORD": "test only sample phrase"}):
+                    self.assertEqual(self.request("POST", "/student/login", body, {**headers, "Origin": "https://elsewhere.test"})[0], 403)
+                    self.assertEqual(self.request("POST", "/student/login", body, {"Host": headers["Host"]})[0], 403)
+                    first, _, rejected = self.request_details("POST", "/student/login", body, headers)
+                    self.assertEqual(first, 401)
+                    self.assertNotIn("Set-Cookie", rejected)
+                    for _ in range(29):
+                        self.assertEqual(self.request("POST", "/student/login", body, headers)[0], 401)
+                    self.assertEqual(self.request("POST", "/student/login", body, headers)[0], 429)
 
     def test_only_one_question_runs_at_a_time(self):
         ui.operation.acquire()
@@ -189,9 +395,10 @@ class UITests(unittest.TestCase):
         lab = MagicMock()
         lab.run_workflow = AsyncMock(return_value={"writer": "Draft", "editor": "Edited"})
         with patch.dict(os.environ, {"UI_WORKFLOW_PROJECT_ENDPOINT": "https://example.test/project",
-                                    "UI_AZURE_HOSTED": "1", "WEBSITE_HOSTNAME": "lab.azurewebsites.net"}), \
+                                    "UI_AZURE_HOSTED": "1", "WEBSITE_HOSTNAME": "lab.azurewebsites.net",
+                                    "UI_PRESENTER_TENANT_ID": "tenant", "UI_PRESENTER_OBJECT_ID": "presenter"}), \
                 patch("ui.load_demo", return_value=lab), patch("ui.AsyncManagedIdentityCredential") as credential:
-            headers = {"Host": "lab.azurewebsites.net", "Origin": "https://lab.azurewebsites.net"}
+            headers = {**self.hosted_headers(), "Origin": "https://lab.azurewebsites.net"}
             status, body = self.request("POST", "/api/workflow", '{"prompt":" Invite people "}', headers)
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(body), {"writer": "Draft", "editor": "Edited"})
@@ -594,11 +801,7 @@ class UITests(unittest.TestCase):
         lab = MagicMock()
         credential = MagicMock()
         def headers(oid, tid):
-            payload = {"claims": [
-                {"typ": "http://schemas.microsoft.com/identity/claims/objectidentifier", "val": oid},
-                {"typ": "http://schemas.microsoft.com/identity/claims/tenantid", "val": tid},
-            ]}
-            return {"X-MS-CLIENT-PRINCIPAL": base64.b64encode(json.dumps(payload).encode()).decode()}
+            return self.hosted_headers(oid, tid)
         with patch.dict(os.environ, {"UI_AZURE_HOSTED": "1", "UI_PRESENTER_TENANT_ID": "tenant",
                                      "UI_PRESENTER_OBJECT_ID": "presenter"}):
             self.assertEqual(ui.approval_actor(headers("presenter", "tenant"), credential, lab),
@@ -1075,7 +1278,7 @@ class UITests(unittest.TestCase):
     def test_native_memory_uses_authenticated_hosted_presenter_not_request_scope(self):
         tenant = "11111111-1111-1111-1111-111111111111"
         user = "22222222-2222-2222-2222-222222222222"
-        claims = base64.b64encode(json.dumps({"claims": [
+        claims = base64.b64encode(json.dumps({"auth_typ": "aad", "claims": [
             {"typ": "tid", "val": tenant}, {"typ": "oid", "val": user},
         ]}).encode()).decode()
         lab = MagicMock(REQUEST_TIMEOUT=60)
@@ -1090,7 +1293,7 @@ class UITests(unittest.TestCase):
                 patch.dict(os.environ, {**environment, "UI_JOB_STATE_DIR": directory}), \
                 patch("ui.load_demo", return_value=lab), patch("ui.ManagedIdentityCredential") as credentials, \
                 patch("ui.AIProjectClient") as projects:
-            self.assertEqual(self.request("POST", "/api/native-memory", "{}", headers)[0], 403)
+            self.assertEqual(self.request("POST", "/api/native-memory", "{}", headers)[0], 401)
             headers["X-MS-CLIENT-PRINCIPAL"] = claims
             status, body = self.request("POST", "/api/native-memory", '{"scope":"attacker"}', headers)
             self.assertEqual(status, 200)

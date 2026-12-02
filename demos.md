@@ -1,6 +1,7 @@
 # Lab catalog
 
-The repository contains **47 standalone labs (numbered 0-46)**. Each description states what
+The repository contains **50 standalone labs (numbered 0-49)**, with five further
+post-Ignite scopes below. Each description states what
 the implementation actually demonstrates, including where orchestration runs
 and what it does not prove. Use the [repository guide](./README.md) to choose a
 learning path and the [dated verification report](./tests.md) to distinguish
@@ -241,7 +242,217 @@ A description is not a claim that every preview or tenant-dependent gate passed.
 
    **What the lab demonstrates:** Inventory and inspect agents across multiple projects, correlate actual telemetry and exercise supported governance and external-agent registration surfaces. Distinguish programmatic asset evidence from portal-only Control Plane verification and tenant-dependent Defender/Purview integrations. Do not treat one project's monitoring view as complete fleet governance. [Lab instructions](./46-fleet-governance/README.md) | [Implementation](./46-fleet-governance/demo.py)
 
-The selected additions are review priorities **1, 3, 4, 6, 7, 8, 9, 10 and 11**.
+47. Microsoft Foundry - Multimodal decisions with Decision 1.1
+
+   **Live status (2026-12-01):** Deployed in East US 2; 13 offline tests, type checking and Bicep checks passed. Both native three-image runs passed, including probability-based deferral at threshold 0.99.
+
+   **What the lab does:** Sends three generated synthetic PNGs through the native Microsoft-Decision-1.1 image-assets contract, combining a shape choice with a yes/no presence probability. Checks the reported model, complete normalized probabilities, service request IDs and exact visual ground truth, then applies an explicit application review threshold. A blank image is reviewed even if the model confidently identifies it as unclear; this is not proof of confidence calibration. No chat, OCR or local image-classification fallback is used. [Lab instructions](./47-multimodal-decisions/README.md) | [Implementation](./47-multimodal-decisions/demo.py)
+
+48. Microsoft Foundry - Conversation outcomes versus turn quality
+
+   **Live status (2026-12-01):** Deployed in East US 2; 13 offline tests, type checking and Bicep checks passed. Both native evaluation levels completed with correct task-completion and satisfaction contrasts; live resumption preserved both run IDs.
+
+   **What the lab does:** Evaluates the same resolved and unresolved synthetic support transcripts at explicit native turn and conversation levels using coherence, task completion and customer satisfaction. Strictly correlates every native result with the original messages, rejects skipped/missing/errored evaluators and requires conversation outcomes to distinguish the two cases. Persists hashes and native run IDs for resumption without silently submitting another paid evaluation. The transcripts are fixtures, not production traffic or newly generated agent answers. [Lab instructions](./48-conversation-evaluation/README.md) | [Implementation](./48-conversation-evaluation/demo.py)
+
+49. Microsoft Web IQ - Native Search and Browse evidence
+
+   **Live status (2026-12-01):** Ten offline tests, type checking, Bicep checks and the global Web IQ ARM deployment passed. Native Search/Browse remain **BLOCKED** by the missing Developer Portal runtime key; profile binding and runtime billing eligibility are not verified.
+
+   **What the lab does:** Provides a dedicated Web IQ billing-resource template and calls the actual Web IQ Search and Browse endpoints to inspect public documentation passages and source provenance. Two bounded calls require real trace IDs and matching source URLs; missing runtime credentials or pending extraction fail explicitly. A configuration-only preflight makes no paid calls and runs before shared-runner Azure changes. Developer Portal binding and an enabled paid subscription are mandatory; lab 3's built-in agent Web Search is not a substitute. [Lab instructions](./49-native-web-iq/README.md) | [Implementation](./49-native-web-iq/demo.py)
+
+For labs 38-46, the selected additions are review priorities **1, 3, 4, 6, 7, 8, 9, 10 and 11**.
 Priorities **2 (private networking), 5 (File Search) and 12 (Teams/Copilot and
 general A2A publication)** are not implemented by this addition. See [test
 results](./tests.md) for separate offline, deployment and live-feature status.
+
+## Post-Ignite 2026 additions
+
+**Scope review: 2026-12-01.** Microsoft Ignite ran **November 17-20, 2026,
+in San Francisco and online**, as confirmed by the [official Book of
+News](https://news.microsoft.com/events/ignite/2026/book-of-news/).
+The following are gaps in this repository, not a claim that every capability
+first appeared at Ignite. General availability announcements do not establish
+access in this subscription.
+
+The existing labs already cover native guardrails (38), voice (40), Content
+Understanding (41), managed Copilot harness/Tool Search (42), routines (43),
+optimization (44), permission-aware IQ/Fabric integration (45), and fleet
+governance (46). Repeating those announcements would not add a distinct lab.
+Likewise, new model names alone belong in the existing model/router/benchmark
+labs unless they introduce a different programming or deployment model.
+
+| Addition | New coverage | Priority / delivery wave |
+| --- | --- | --- |
+| 47 - Multimodal Decision 1.1 | Image-backed typed decisions and probability-based deferral, beyond lab 5's text classification | P1 / first implementation wave |
+| 48 - Conversation-level evaluation | Whole-conversation outcomes versus individual-turn quality, beyond labs 8/23/44 | P1 / first implementation wave |
+| 49 - Native Web IQ | Direct Web IQ retrieval and provenance, not lab 3's built-in Web Search tool | P1 / first implementation wave; billing/profile gated |
+| 50 - Production insights and human-reviewed improvement | Native failure insights, annotations, golden datasets and generated rubrics | P1 / subsequent wave |
+| 51 - Foundry IQ knowledge graphs | Entity relationships and topic coverage, not another vector-RAG sample | P1 / subsequent wave; preview gated |
+| 52 - Programmed Training | A service-executed custom training loop, not lab 10's managed SFT job or local QLoRA | P2 / access- and budget-gated |
+| 53 - Foundry on AKS and Agent Grid | Customer-controlled compute, isolated execution and identity-driven network policy | P2 / infrastructure-preview wave |
+| 54 - Copilot SDK 2.0 runtime | Application-owned harness, explicit tool capabilities and resumable session isolation | P1 / subsequent wave |
+
+The first implementation wave is 47-49; see the dated verification report
+for deployment and native live results. Labs 50-54 are scoped roadmap items, not
+implemented labs and not selectors accepted by the deployment runner.
+Offline tests, ARM deployment, native live evidence and portal checks must
+be reported independently. Existing uncommitted UI and lab-42 work is outside
+this implementation wave.
+
+### 47 - Multimodal decisions with Microsoft-Decision-1.1
+
+**Announcement:** Microsoft-Decision-1.1 is generally available with image
+inputs, typed decisions and returned probabilities. See the [Book of
+News](https://news.microsoft.com/events/ignite/2026/book-of-news/) and
+[Decision 1.1 API guide](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision).
+
+**Scope:** Deploy a separate keyless Decision 1.1 model. Send synthetic
+visual examples through the actual `assets` image contract and ask bounded
+choice and yes/no questions. Validate the returned model, answer types and
+probabilities, compare decisions with fixed ground truth, and apply an
+explicit application threshold that defers uncertain cases for review.
+Record service request IDs, usage and latency.
+
+**Live gate:** Correct decisions for the labeled visual cases, valid native
+probabilities and evidence that image assets were submitted. Exercise the
+deferral boundary independently without claiming that a tiny dataset proves
+confidence calibration. No chat-model, OCR or local image-classification
+fallback; no upgrade of the existing lab-5 deployment.
+
+### 48 - Evaluate the outcome of an entire conversation
+
+**Announcement:** Multi-turn evaluation is generally available. See the
+[continuous-improvement announcement](https://news.microsoft.com/events/ignite/2026/book-of-news/)
+and [conversation evaluation guide](https://learn.microsoft.com/en-us/azure/foundry/observability/how-to/cloud-evaluation-conversations).
+
+**Scope:** Submit small, explicitly synthetic resolved and unresolved
+support conversations to native Foundry evaluators. Compare turn-level and
+conversation-level runs over the same messages, with explicit
+`evaluation_level`, evaluator/model configuration and exact source-row
+correlation. Show task completion and customer satisfaction rather than
+treating a polite response's coherence as task success.
+
+**Live gate:** Both evaluation levels complete with every required result;
+no skipped, missing or errored evaluator may count as a pass. A
+conversation-level task-completion check must distinguish the resolved
+control from the unresolved case. Persist run IDs, dataset fingerprints,
+actual scores/verdicts and service report links. State clearly that the
+transcripts are fixtures, not newly generated production conversations.
+
+### 49 - Ground an application with the actual Web IQ APIs
+
+**Announcement:** Web IQ is available to every Azure customer, with expanded
+retrieval modes and enterprise controls. See the [Microsoft IQ launch
+post](https://azure.microsoft.com/en-us/blog/introducing-the-new-microsoft-iq-putting-your-organizations-intelligence-to-work-in-every-agent/)
+and [Web IQ overview](https://learn.microsoft.com/en-us/web-iq/overview).
+
+**Scope:** Provision a dedicated `Microsoft.WebIQ/accounts` billing resource.
+Call the documented Web IQ Web Search and Browse APIs directly with a public
+Microsoft documentation query; inspect real result URLs, passages and
+provenance. Bound calls and input, retain diagnostic trace IDs, and keep
+credentials out of reports. Explain AppID versus Entra client ID versus
+Azure resource ID. Named Scopes/Auto are optional follow-ups requiring their
+own service grants, not implicit claims of this first implementation.
+
+**Live gate:** An enabled paid subscription, connected Developer Portal
+profile and valid runtime credential are mandatory. Search must return
+structured source evidence and Browse must return nonempty evidence for
+the requested public documentation URL. An Azure credit subscription,
+missing profile binding or API permission is a blocker, even if ARM
+deployment succeeds. Do not use lab 3, Bing Search, a browser or local page
+fetching as a substitute. See [deployment](https://learn.microsoft.com/en-us/web-iq/get-started/deploy-azure-cli)
+and [authentication prerequisites](https://learn.microsoft.com/en-us/web-iq/get-started/authentication).
+
+### 50 - Close the loop from production insights to reviewed golden data
+
+**Announcement:** Production insights and agent optimizer are generally
+available; human annotation is in preview. The novelty here is the
+reviewed-data loop, not a duplicate optimizer run.
+
+**Scope:** Generate only synthetic workshop traffic, query actual native
+failure insights, let an authorized reviewer annotate selected traces with
+ratings, comments and expected answers, then build a versioned golden dataset
+and task-level rubric from those annotations. Compare a candidate with its
+baseline on a separate frozen holdout; promotion remains an explicit human
+decision.
+
+**Live gate:** Correlate insight/trace IDs, stored annotations, generated
+dataset lineage and rubric results. A golden tag is a reviewer decision, not
+proof that labels are correct. Portal-only review and preview access remain
+separate gates. No local failure clustering or invented expert approval.
+Sources: [human in the loop](https://learn.microsoft.com/en-us/azure/foundry/observability/how-to/human-in-the-loop),
+[golden datasets](https://learn.microsoft.com/en-us/azure/foundry/observability/how-to/human-in-the-loop-golden-datasets),
+and [task-level rubrics](https://learn.microsoft.com/en-us/azure/foundry/concepts/evaluation-evaluators/task-level-rubric-evaluator).
+
+### 51 - Relationship-aware Foundry IQ knowledge graphs
+
+**Announcement:** Knowledge graphs and Microsoft Retriever 1 are in preview;
+Foundry IQ Serverless was announced for December 2026 and must not be assumed
+available merely because the calendar reached December.
+
+**Scope:** Ingest a small synthetic organization/project corpus, define a
+minimal entity ontology, and query relationships spanning multiple documents.
+Compare source-grounded entity-graph answers with the existing retrieval
+baseline; add topic coverage only when the supported graph configuration is
+available. Treat Microsoft Retriever 1 and Serverless as separately
+availability-gated extensions.
+
+**Live gate:** Require actual managed extraction and graph-query evidence,
+correct relationship direction, source provenance and an unanswerable
+negative control. A hand-built Python graph is not native Foundry IQ proof.
+Sources: [knowledge graph overview](https://learn.microsoft.com/en-us/azure/search/knowledge-graph-features-overview)
+and [entity graph guide](https://learn.microsoft.com/en-us/azure/search/agentic-knowledge-source-how-to-entity-graph).
+
+### 52 - A bounded custom loop with Programmed Training
+
+**Announcement:** Programmed Training is in preview and requires explicit
+access approval.
+
+**Scope:** After approval and a documented spend limit, run a tiny synthetic
+task through native sampling, reward/mask construction,
+`forward_backward`, `optim_step`, refreshed sampler weights and checkpoint
+resume. Compare the adapted model with the frozen baseline on unseen
+examples. Start with one supported model/region and one training iteration.
+
+**Live gate:** Record real session/checkpoint IDs, loss/usage and held-out
+results, without promising an improvement. Save resumable state and stop
+paid sessions on completion or failure. No GPU provisioning or paid
+training submission before approval and budget checks.
+Source: [Programmed Training overview](https://learn.microsoft.com/en-us/azure/foundry/fine-tuning/programmed-training/overview).
+
+### 53 - Run Foundry workloads on AKS with isolated agent networking
+
+**Announcement:** Foundry-to-AKS deployment, Agent Grid and the AKS Agent
+Sandbox extension are preview capabilities.
+
+**Scope:** Deploy one synthetic agent to a dedicated customer-controlled
+AKS environment, enable workload identity and explicitly supported
+Foundry integration, then test an allowed tool route and a default-denied
+route with Agent Grid. Where supported, run generated code in a native
+VM-isolated sandbox and compare its boundary with lab 36's managed hosted
+runtime.
+
+**Live gate:** Require native integration registration, actual workload
+placement, workload-identity evidence, enforced network denial and sandbox
+teardown. Ordinary Kubernetes network policy is not proof of Agent Grid;
+a generic pod is not proof of VM-level isolation. Check preview approval,
+regional node/GPU quota, fixed cluster costs and cleanup before deployment.
+Source: [Ignite infrastructure announcement](https://azure.microsoft.com/en-us/blog/introducing-azure-catalyst-agentic-modernization-and-new-ai-infrastructure-innovations/).
+
+### 54 - Build an application-owned agent with Copilot SDK 2.0
+
+**Announcement:** Microsoft Copilot SDK 2.0 is generally available with a
+Rust-based runtime, explicit session capabilities and durable sessions.
+
+**Scope:** Host a small SDK-backed assistant using Foundry inference, start
+in empty mode with only a read-only synthetic tool, and persist the session
+journal in application-owned storage. Verify restart/resume and independent
+session histories. Contrast this with lab 42's service-managed Copilot
+harness and lab 36's custom non-SDK container.
+
+**Live gate:** Record actual SDK/runtime versions, model requests and tool
+events; prove resume after process restart and denial of unregistered
+capabilities. Logical session separation is not a two-user authorization or
+host-sandbox claim. A production multi-tenant extension needs real
+caller-owned credentials and backend authorization.
+Source: [Copilot SDK 2.0 announcement](https://commandline.microsoft.com/microsoft-copilot-sdk-2-0-github/).

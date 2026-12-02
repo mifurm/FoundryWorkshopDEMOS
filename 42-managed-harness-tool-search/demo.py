@@ -109,7 +109,7 @@ def find_tool(objects: list[dict]) -> dict:
 
 
 async def toolbox_search(project, credential, endpoint: str, report: dict, *,
-                         state_dir: Path | None = None) -> None:
+                         state_dir: Path | None = None, keep_resources: bool = False) -> None:
     name = "native-search-" + uuid4().hex[:10]
     toolbox = project.toolboxes.create_version(
         name=name, description="Read-only official Learn connector with native deferred discovery.",
@@ -118,6 +118,7 @@ async def toolbox_search(project, credential, endpoint: str, report: dict, *,
             ToolSearchToolboxTool(),
         ],
     )
+    verified = False
     try:
         report["toolbox"] = toolbox.as_dict()
         save(report, state_dir)
@@ -157,13 +158,17 @@ async def toolbox_search(project, credential, endpoint: str, report: dict, *,
                     raise RuntimeError("Native call_tool did not return official documentation.")
                 report["call_tool"] = called.model_dump()
                 report["tool_search_status"] = "PASS"
+                verified = True
     finally:
-        project.toolboxes.delete(name=name)
-        report["toolbox_deleted"] = True
+        if keep_resources and verified:
+            report["toolbox_retained"] = True
+        else:
+            project.toolboxes.delete(name=name)
+            report["toolbox_deleted"] = True
         save(report, state_dir)
 
 
-def managed_harness(project, config: dict, report: dict) -> None:
+def managed_harness(project, config: dict, report: dict, *, keep_resources: bool = False) -> None:
     from azure.ai.projects.models import (
         MicrosoftCopilotHarness, MicrosoftCopilotToolsetConfig,
         MicrosoftCopilotToolsetDefaultConfig, MicrosoftCopilotToolsetPreview,
@@ -177,6 +182,8 @@ def managed_harness(project, config: dict, report: dict) -> None:
             content=CreateSkillVersionFromFilesBody(files=[("skill.zip", io.BytesIO(skill_package(skill_name)))]),
         )
         cleanup.callback(project.beta.skills.delete, name=skill_name)
+        report["skill"] = skill.as_dict()
+        save(report)
         agent = project.agents.create_version(
             agent_name=name,
             definition=PromptAgentDefinition(
@@ -194,6 +201,7 @@ def managed_harness(project, config: dict, report: dict) -> None:
         persisted = project.agents.get_version(agent_name=name, agent_version=agent.version).as_dict()
         verify_definition(persisted["definition"], skill_name, str(skill.version))
         report["agent"] = persisted
+        save(report)
         principal = persisted.get("instance_identity", {}).get("principal_id")
         if not principal:
             principal = project.agents.get(name).as_dict().get("instance_identity", {}).get("principal_id")
@@ -210,24 +218,33 @@ def managed_harness(project, config: dict, report: dict) -> None:
             "az", "role", "assignment", "delete", "--ids", role["id"], "-o", "none",
         ], check=True)
         report["agent_identity"] = principal
-        with project.get_openai_client(agent_name=name, timeout=180, max_retries=0) as ai:
+        report["role_assignment"] = role["id"]
+        save(report)
+        with project.get_openai_client(agent_name=name, timeout=180, max_retries=0) as ai, \
+                ExitStack() as conversation_cleanup:
             conversation = ai.conversations.create()
-            try:
-                response = ai.responses.create(
-                    conversation=conversation.id,
-                    input="Create a synthetic workshop brief about native tool discovery using the workshop-brief skill.",
-                )
-                report["response"] = response.model_dump()
-                if response.status != "completed" or "NATIVE-SKILL-42" not in response.output_text:
-                    raise RuntimeError("Native harness response did not demonstrate the pinned skill.")
-            finally:
-                ai.conversations.delete(conversation_id=conversation.id)
-        report["harness_status"] = "PASS"
+            conversation_cleanup.callback(ai.conversations.delete, conversation_id=conversation.id)
+            report["conversation_id"] = conversation.id
+            response = ai.responses.create(
+                conversation=conversation.id,
+                input="Create a synthetic workshop brief about native tool discovery using the workshop-brief skill.",
+            )
+            report["response"] = response.model_dump()
+            if response.status != "completed" or "NATIVE-SKILL-42" not in response.output_text:
+                raise RuntimeError("Native harness response did not demonstrate the pinned skill.")
+            report["harness_status"] = "PASS"
+            if keep_resources:
+                report["harness_retained"] = True
+                save(report)
+                conversation_cleanup.pop_all()
+                cleanup.pop_all()
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preflight", action="store_true")
+    parser.add_argument("--keep-resources", action="store_true",
+                        help="Retain verified agent, skill, identity role, conversation and Toolbox for portal use.")
     args = parser.parse_args(argv)
     report = {"status": "BLOCKED", "harness_status": "NOT_RUN", "tool_search_status": "NOT_RUN", "blockers": []}
     try:
@@ -244,9 +261,11 @@ def main(argv=None) -> int:
                 return 0
             for feature, run in (
                 ("tool_search", lambda: asyncio.run(asyncio.wait_for(
-                    toolbox_search(project, credential, config["projectEndpoint"], report), timeout=180,
+                    toolbox_search(project, credential, config["projectEndpoint"], report,
+                                   keep_resources=args.keep_resources), timeout=180,
                 ))),
-                ("harness", lambda: managed_harness(project, config, report)),
+                ("harness", lambda: managed_harness(project, config, report,
+                                                  keep_resources=args.keep_resources)),
             ):
                 try:
                     run()
@@ -259,7 +278,10 @@ def main(argv=None) -> int:
         report["blockers"].append({"feature": "preflight", "type": type(error).__name__, "message": str(error)})
     save(report)
     print(json.dumps({"status": report["status"], "harness": report["harness_status"],
-                      "tool_search": report["tool_search_status"], "blockers": report["blockers"]}, default=str))
+                      "tool_search": report["tool_search_status"], "blockers": report["blockers"],
+                      "agent": report.get("agent", {}).get("name"),
+                      "harness_retained": report.get("harness_retained", False),
+                      "toolbox_retained": report.get("toolbox_retained", False)}, default=str))
     return 0 if report["status"] == "PASS" else 1
 
 

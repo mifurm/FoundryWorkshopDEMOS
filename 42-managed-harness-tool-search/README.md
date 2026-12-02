@@ -7,7 +7,7 @@ This lab uses **real Foundry features**, not a local agent loop:
 
 These are independently verified capabilities in the same isolated project. The MCP client verifies the explicit Toolbox; the harness uses its top-level skill reference. The lab does not claim that this explicit Toolbox is attached to the harness or that client MCP calls are harness-generated calls. Both checks must succeed for overall PASS.
 
-Only filesystem reading is enabled in the harness. Shell, writes, web fetching, and subagents are disabled. The agent identity receives Foundry User at project scope for the run; that assignment, agent, skill, Toolbox, and conversation are cleaned up. Azure infrastructure remains deployed.
+Only filesystem reading is enabled in the harness. Shell, writes, web fetching, and subagents are disabled. The agent identity receives Foundry User at project scope for the run; by default that assignment, agent, skill, Toolbox, and conversation are cleaned up. Use `--keep-resources` below to retain verified resources for portal use. Azure infrastructure remains deployed.
 
 ## Browser UI: tool-search portion only
 
@@ -68,11 +68,40 @@ Required ARM parameters: `location`, `principalId` (User). Optional: `accountNam
 
 The caller also needs permission to create/delete role assignments at `projectResourceId` for the temporary agent identity (for example Owner or Role Based Access Control Administrator). Project/model access preflight alone does not prove this IAM permission.
 
+### Keep the verified demo for the Foundry portal
+
+After deployment, run from this lab directory:
+
+```bash
+.venv/bin/python demo.py --keep-resources
+```
+
+This retains each successfully verified capability: the native Toolbox, and the
+Copilot harness agent with its immutable skill, project-scoped Foundry User role,
+and test conversation. Failed capability runs still attempt cleanup. Without
+this option, the original temporary-resource cleanup remains unchanged.
+Each run creates uniquely named resources; rerunning this option creates another
+set. Record the IDs in `.azure/live-report.json` before another run overwrites it.
+
+Open [new Foundry](https://ai.azure.com/nextgen), select the
+`managed-harness-tool-search` project, and open the `native-harness-...` agent
+named in the report. Start a new playground chat and ask:
+
+> Create a synthetic workshop brief about native tool discovery using the workshop-brief skill.
+
+Expect the Workshop, Objective, and Source headings and `NATIVE-SKILL-42`.
+The retained Toolbox is a separately verified resource, not attached to the
+agent; playground chat demonstrates the harness and skill, not Toolbox search.
+Your signed-in portal account needs Foundry User on the project (the lab grants
+the deploying user this role at the parent account). Preview availability and
+service charges still apply. Delete retained resources when finished, or delete
+the dedicated resource group using the cleanup command below.
+
 **Region restriction:** Copilot harness preview supports `australiaeast`, `canadacentral`, `centralus`, `germanywestcentral`, `japaneast`, `swedencentral`, `uksouth`, `westeurope`, and `westus`. East US 2 is not supported. Creating/changing the harness of an existing agent is not supported; the lab always creates a fresh agent.
 
 ## Verification and costs
 
-12 offline tests verify native SDK serialization, immutable skill packaging, hidden-tool discovery, and rejection of nonnative/missing evidence. Offline mocks test contracts only, never claim live PASS. Syntax compilation and Bicep compilation are required. Pylance was unavailable; installed SDK signatures, runtime serialization, syntax compilation, and unittest were used instead.
+17 offline tests verify native SDK serialization, immutable skill packaging, hidden-tool discovery, rejection of nonnative/missing evidence, and opt-in retention with cleanup on failure. Offline mocks test contracts only, never claim live PASS. Syntax compilation and Bicep compilation are required. The original verification used installed SDK signatures, runtime serialization, syntax compilation, and unittest when Pylance was unavailable; the retention update also passed Pylance syntax and call-site compatibility checks.
 
 Actual deployment: **succeeded**, `rg-foundry-managed-harness-tool-search-demo`, Sweden Central, subscription `1217c203-6c76-47b4-b61c-9bba62dc8e02`.
 

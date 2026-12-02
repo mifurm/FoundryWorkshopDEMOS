@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Classroom sign-in | Foundry workshop</title>
+  <style>
+    :root { font: 16px/1.5 system-ui, sans-serif; color: #18243a; background: #f3f6fb; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 1.25rem; }
+    main { width: min(100%, 29rem); padding: clamp(1.25rem, 5vw, 2.5rem); background: white; border: 1px solid #e0e6f0; border-radius: 1.25rem; box-shadow: 0 18px 48px #243d701a; }
+    h1 { margin: .25rem 0; font-size: clamp(1.65rem, 5vw, 2.25rem); line-height: 1.15; }
+    p { color: #53617a; }
+    .eyebrow { margin: 0; color: #4d5eb1; font-size: .75rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+    label { display: block; margin-top: 1rem; font-weight: 700; }
+    input, button { width: 100%; min-height: 3rem; padding: .65rem .8rem; border-radius: .65rem; font: inherit; }
+    input { border: 1px solid #8996ae; margin-top: .25rem; }
+    button { margin-top: 1.25rem; border: 0; background: #4055b5; color: white; font-weight: 750; cursor: pointer; }
+    button:hover { background: #324695; }
+    :focus-visible { outline: 3px solid #5574ee; outline-offset: 3px; }
+    a { color: #3548a9; }
+    .error { padding: .7rem; background: #fff1f0; color: #8b2525; border-radius: .65rem; }
+    .error:empty { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="eyebrow">Foundry workshop / Learning studio</p>
+    <h1>Classroom sign-in</h1>
+    <p>Use the username and password from your presenter. No Microsoft account required.</p>
+    <p class="error" role="alert">{{LOGIN_ERROR}}</p>
+    <form method="post" action="/student/login">
+      <label for="username">Username</label>
+      <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
+      <button type="submit">Enter the workshop</button>
+    </form>
+    <p><a href="/">Presenter sign-in</a></p>
+  </main>
+</body>
+</html>

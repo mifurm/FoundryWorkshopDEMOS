@@ -33,8 +33,11 @@
     }
     .brand-mark svg { width: 1.3rem; height: 1.3rem; }
     .brand-label { font-size: .73rem; font-weight: 650; color: #5a6780; letter-spacing: .06em; text-transform: uppercase; }
+    .top-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .75rem; }
     .top-link { display: inline-flex; align-items: center; min-height: 2.75rem; color: #41506a; font-size: .9rem; font-weight: 700; text-decoration: none; }
     .top-link:hover { color: #364bd1; }
+    .session-summary { color: #53617a; font-size: .82rem; font-weight: 700; }
+    .sign-out-button { border: 0; background: none; padding: 0; cursor: pointer; }
     .hero {
       display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr);
       align-items: center; gap: clamp(2rem, 5vw, 5rem); padding: clamp(2rem, 5vw, 4.5rem);
@@ -170,6 +173,7 @@
     .diagram-step { display: block; margin-bottom: .3rem; color: #5263b8; font-size: .7rem; font-weight: 800; }
     .note { color: #56647a; }
     .lab-card > .note { margin: 1rem 0; font-size: .91rem; }
+    .viewer-notice { padding: .8rem 1rem; color: #3d4d69; background: #eaf0fb; border-radius: .65rem; font-size: .88rem; }
     .lab-card form { margin: 1.2rem 0; }
     .lab-card label, .media-label { display: block; margin: .85rem 0 .3rem; color: #34425a; font-size: .88rem; font-weight: 700; }
     .lab-card input:not([type="checkbox"]), .lab-card select, .lab-card textarea {
@@ -249,7 +253,14 @@
         </span>
         <span>Foundry workshop <span class="brand-label">/ Learning studio</span></span>
       </a>
-      <a class="top-link" href="#lab-directory">Explore labs &darr;</a>
+      <nav class="top-actions" aria-label="Workshop session">
+        <a class="top-link" href="#lab-directory">Explore labs &darr;</a>
+        <span id="session-summary" class="session-summary" aria-live="polite">Checking access&hellip;</span>
+        <a id="sign-out" class="top-link" href="/.auth/logout" title="This may also sign you out of your identity provider." hidden>Sign out</a>
+        <form id="student-sign-out" action="/student/logout" method="post" hidden>
+          <button class="top-link sign-out-button" type="submit">Sign out</button>
+        </form>
+      </nav>
     </header>
     <main>
       <section class="hero" aria-labelledby="hero-title">
@@ -279,6 +290,9 @@
       <div class="safety-note">
         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.5 3.1 7.5 7.5 9.5 4.4-2 7.5-5 7.5-9.5V6L12 3Z" stroke="currentColor" stroke-width="1.8"/><path d="M12 10v4m0-7h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         <p><strong>A quick heads-up:</strong> use synthetic data only. Many exercises call live Azure services and can incur charges; each lab explains its own limits.</p>
+      </div>
+      <div id="viewer-access" class="safety-note" role="status" hidden>
+        <p><strong>Viewer access:</strong> explore the labs, diagrams and guides, and try Calculate concepts in lab 0. Live Azure exercises and shared results are available to the presenter only.</p>
       </div>
       <section class="workspace" aria-labelledby="workspace-title">
         <div class="section-heading">
@@ -402,7 +416,7 @@
   <p>See the <a href="#job-result">latest background job</a> in the shared monitor.</p>
   <hr>
   <h2 data-flow="Synthetic training tickets|Submit paid training job|Inspect job status">Lab 10: managed fine-tuning</h2>
-  <p class="note">Upload the lab's 12 synthetic support tickets and submit one real supervised training epoch. Training is paid and can continue for over an hour after the UI closes. Submission is not completion; inspect the saved job instead of submitting another. If submission is uncertain, inspect the Azure account for jobs before acknowledging it. The separate <a href="/guides/10" target="_blank" rel="noopener">local Polish Phi exercise</a> is not hosted here.</p>
+  <p class="note">Upload the lab's 12 synthetic support tickets and submit one real supervised training epoch. Training is paid and can continue for over an hour after the UI closes. Submission is not completion; inspect the saved job instead of submitting another. If submission is uncertain, inspect the Azure account for jobs before acknowledging it. The separate <a href="guides/10" target="_blank" rel="noopener">local Polish Phi exercise</a> is not hosted here.</p>
   <form id="tuning-submit-form">
     <label><input id="tuning-confirm" type="checkbox" required> I understand this creates a new paid training job.</label>
     <button type="submit">Submit one training job</button>
@@ -541,8 +555,8 @@
   <h2 data-flow="Synthetic receipt|Vision model|Field extraction|Compare to truth">Lab 26: multimodal receipt extraction</h2>
   <p class="note">These are synthetic receipts, not real financial documents. Compare the live prediction with visual truth; a valid schema is not proof of accuracy. Estimated cost uses illustrative rates, not an invoice. Each request incurs charges.</p>
   <div class="receipts">
-    <figure><img src="/images/clear.png" alt="Synthetic receipt with currency USD and total 12.50"><figcaption>Clear</figcaption></figure>
-    <figure><img src="/images/ambiguous.png" alt="Synthetic receipt with missing currency and an obscured total"><figcaption>Ambiguous</figcaption></figure>
+    <figure><img src="images/clear.png" alt="Synthetic receipt with currency USD and total 12.50"><figcaption>Clear</figcaption></figure>
+    <figure><img src="images/ambiguous.png" alt="Synthetic receipt with missing currency and an obscured total"><figcaption>Ambiguous</figcaption></figure>
   </div>
   <form id="receipt-form">
     <label for="receipt-image">Receipt</label>
@@ -610,7 +624,7 @@
       <option value="large-total">Large total</option><option value="eur-invoice">EUR invoice</option>
       <option value="missing-total-office">Missing total: office</option><option value="missing-total-catering">Missing total: catering</option>
     </select>
-    <a id="document-preview" href="/invoices/clear.pdf" target="_blank" rel="noopener">View synthetic PDF</a>
+    <a id="document-preview" href="invoices/clear.pdf" target="_blank" rel="noopener">View synthetic PDF</a>
     <button type="submit">Analyze selected invoice</button>
   </form>
   <p>See the <a href="#job-result">latest background job</a>.</p>
@@ -649,7 +663,7 @@
   <h2 data-flow="Synthetic audio|Managed voice agent|Transcripts and reply|Stored recording">Lab 40: native managed voice agent</h2>
   <p class="note">Play the synthetic spoken prompt, then stream it to a real native voice agent. The job checks both transcripts, response audio and the recording retrieved from the stored Foundry conversation. A saved agent and conversation remain in Azure for inspection; inference, speech and storage may incur charges.</p>
   <p class="media-label" id="voice-input-label">Synthetic spoken prompt</p>
-  <audio id="voice-input" aria-labelledby="voice-input-label" controls preload="none" src="/voice/turn.wav"></audio>
+  <audio id="voice-input" aria-labelledby="voice-input-label" controls preload="none" src="voice/turn.wav"></audio>
   <form id="voice-form"><button type="submit">Run the spoken conversation</button></form>
   <p>Transcripts and service evidence appear in the <a href="#job-result">latest background job</a>. Audio is available here while that voice job is the latest completed job.</p>
   <div id="voice-audio" hidden>
@@ -688,6 +702,13 @@
   </div>
   <script>
     const labContent = document.getElementById('lab-content');
+    const classroom = location.pathname === '/student/';
+    const workshopFetch = (path, options) => fetch(classroom ? `/student${path}` : path, options);
+    const exerciseButtons = [...labContent.querySelectorAll('form button:not([type]), form button[type="submit"]')];
+    const initiallyDisabled = new Map(exerciseButtons.map((button) => [button, button.disabled]));
+    const conceptButton = document.querySelector('#basics-form button[value="concepts"]');
+    let viewerAccess = true;
+    exerciseButtons.forEach((button) => { button.disabled = true; });
     const labHeadings = [...labContent.querySelectorAll(':scope > h2')]
       .filter((heading) => /^Lab \d+:/.test(heading.textContent));
     const partialLabs = new Set([10, 31, 42, 44]);
@@ -856,7 +877,7 @@
       description.textContent = prerequisite;
       const link = document.createElement('a');
       link.className = 'guide-link';
-      link.href = `/guides/${number}`;
+      link.href = `guides/${number}`;
       link.target = '_blank';
       link.rel = 'noopener';
       link.textContent = 'Open lab instructions (new tab)';
@@ -1009,7 +1030,7 @@
       basicsRaw.open = true;
       basicsResult.textContent = 'Running the selected exercise...';
       try {
-        const response = await fetch('/api/basics', {
+        const response = await workshopFetch('/api/basics', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
@@ -1028,7 +1049,7 @@
       } catch (error) {
         basicsResult.textContent = `Request failed: ${error.message}`;
       } finally {
-        buttons.forEach((button) => { button.disabled = false; });
+        buttons.forEach((button) => { button.disabled = viewerAccess && button !== conceptButton; });
       }
     });
     const routerForm = document.getElementById('router-form');
@@ -1039,7 +1060,7 @@
       routerButton.disabled = true;
       routerResult.textContent = 'Waiting for Model Router...';
       try {
-        const response = await fetch('/api/router', {
+        const response = await workshopFetch('/api/router', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
@@ -1063,7 +1084,7 @@
       decisionButton.disabled = true;
       decisionResult.textContent = 'Waiting for the Decision API...';
       try {
-        const response = await fetch('/api/decision', {
+        const response = await workshopFetch('/api/decision', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
@@ -1087,7 +1108,7 @@
       safetyButton.disabled = true;
       safetyResult.textContent = 'Waiting for Content Safety...';
       try {
-        const response = await fetch('/api/safety', {
+        const response = await workshopFetch('/api/safety', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
@@ -1147,7 +1168,7 @@
         demoButton.disabled = true;
         demoResult.textContent = 'Waiting for the model...';
         try {
-          const response = await fetch(endpoint, {
+          const response = await workshopFetch(endpoint, {
             method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload())
           });
           const data = await response.json();
@@ -1167,7 +1188,7 @@
       buttons.forEach((button) => { button.disabled = true; });
       conversationResult.textContent = 'Running conversation action...';
       try {
-        const response = await fetch('/api/conversation', {
+        const response = await workshopFetch('/api/conversation', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({action: event.submitter.value,
             user: document.getElementById('conversation-user').value,
@@ -1195,7 +1216,7 @@
       buttons.forEach((button) => { button.disabled = true; });
       approvalResult.textContent = 'Running approval action...';
       try {
-        const response = await fetch('/api/approval', {
+        const response = await workshopFetch('/api/approval', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({action, attendees: Number(document.getElementById('approval-attendees').value),
             proposal_id: currentProposal?.proposal_id, digest: currentProposal?.digest})
@@ -1265,7 +1286,7 @@
     let releaseStatus = 'idle';
     async function refreshRelease() {
       try {
-        const response = await fetch('/api/job');
+        const response = await workshopFetch('/api/job');
         const data = await response.json();
         if (!response.ok) throw new Error(data.error);
         releaseStatus = data.status;
@@ -1314,7 +1335,7 @@
       releaseResult.textContent = 'Starting the background run...';
       jobMonitor.scrollIntoView({block: 'start'});
       try {
-        const response = await fetch(endpoint, {
+        const response = await workshopFetch(endpoint, {
           method: 'POST', headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({regression: endpoint === '/api/release' && event.submitter.value === 'regression',
                                 variant: endpoint === '/api/cicd' ? event.submitter.value : undefined,
@@ -1357,7 +1378,7 @@
     document.getElementById('evaluator-breadth-form').addEventListener('submit', (event) => startBackgroundJob(event, '/api/evaluator-breadth'));
     document.getElementById('memory-form').addEventListener('submit', (event) => startBackgroundJob(event, '/api/native-memory'));
     document.getElementById('document-id').addEventListener('change', (event) => {
-      document.getElementById('document-preview').href = `/invoices/${encodeURIComponent(event.target.value)}.pdf`;
+      document.getElementById('document-preview').href = `invoices/${encodeURIComponent(event.target.value)}.pdf`;
     });
     document.getElementById('tuning-submit-form').addEventListener('submit', (event) => startBackgroundJob(event, '/api/fine-tuning'));
     document.getElementById('tuning-inspect-form').addEventListener('submit', async (event) => {
@@ -1366,7 +1387,7 @@
       if (action === 'acknowledge' && !confirm('Have you inspected the Azure account for a training job that may have been submitted? Another submission can incur charges.')) return;
       releaseButtons.forEach((button) => { button.disabled = true; });
       try {
-        const response = await fetch('/api/fine-tuning', {
+        const response = await workshopFetch('/api/fine-tuning', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({action, job_id: document.getElementById('tuning-job-id').value,
                                 inspected_azure: action === 'acknowledge'})
@@ -1386,7 +1407,7 @@
       releaseButtons.forEach((button) => { button.disabled = true; });
       try {
         const action = event.submitter.value;
-        const response = await fetch('/api/monitoring-info', {
+        const response = await workshopFetch('/api/monitoring-info', {
           method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action})
         });
         const data = await response.json();
@@ -1402,7 +1423,6 @@
         await refreshRelease();
       }
     });
-    refreshRelease();
     const form = document.getElementById('form');
     const button = document.getElementById('submit');
     const result = document.getElementById('result');
@@ -1411,7 +1431,7 @@
       button.disabled = true;
       result.textContent = 'Waiting for the agent...';
       try {
-        const response = await fetch('/api/ask', {
+        const response = await workshopFetch('/api/ask', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({question: document.getElementById('question').value})
@@ -1432,7 +1452,7 @@
       skillsButton.disabled = true;
       skillsResult.textContent = 'Creating and testing the temporary skill...';
       try {
-        const response = await fetch('/api/skills', {
+        const response = await workshopFetch('/api/skills', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({title: document.getElementById('title').value})
@@ -1445,6 +1465,44 @@
         skillsButton.disabled = false;
       }
     });
+    async function initializeSession() {
+      try {
+        const response = await workshopFetch('/api/session');
+        const session = await response.json();
+        if (!response.ok) throw new Error(session.error || 'Unable to verify access.');
+        if (typeof session.hosted !== 'boolean' || !['presenter', 'viewer'].includes(session.role)) {
+          throw new Error('The session response was invalid.');
+        }
+        viewerAccess = session.role === 'viewer';
+        exerciseButtons.forEach((button) => {
+          button.disabled = viewerAccess ? button !== conceptButton : initiallyDisabled.get(button);
+        });
+        document.getElementById('session-summary').textContent =
+          session.hosted ? (viewerAccess ? 'Signed in \u00b7 Viewer' : 'Signed in \u00b7 Presenter') : 'Local workshop';
+        document.getElementById('sign-out').hidden = !session.hosted || classroom;
+        document.getElementById('student-sign-out').hidden = !classroom;
+        if (viewerAccess) {
+          document.getElementById('viewer-access').hidden = false;
+          jobMonitor.hidden = true;
+          for (const lab of labs.values()) {
+            const firstForm = lab.card.querySelector('form');
+            if (!firstForm) continue;
+            const notice = document.createElement('p');
+            notice.className = 'viewer-notice';
+            notice.textContent = lab.number === 0
+              ? 'You can calculate concepts here. Live model exercises require the presenter.'
+              : 'This live exercise is presenter-only. Explore the diagram and instructions below.';
+            firstForm.before(notice);
+          }
+        } else {
+          await refreshRelease();
+        }
+      } catch (error) {
+        document.getElementById('session-summary').textContent = `Access check failed: ${error.message}. Reload to retry.`;
+        jobMonitor.hidden = true;
+      }
+    }
+    initializeSession();
   </script>
 </body>
 </html>

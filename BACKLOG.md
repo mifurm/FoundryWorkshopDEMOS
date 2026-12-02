@@ -1,6 +1,6 @@
 # Demo backlog
 
-All 47 entries (labs 0-46) have implementations; unchecked criteria can still represent
+All 50 entries (labs 0-49) have implementations; unchecked criteria can still represent
 missing live verification, optional exercises or genuine tenant/service
 blockers. Status is based on the [dated verification report](./tests.md), not
 on the existence of code or passing mocks. The 2026-11-03 documentation review
@@ -1573,3 +1573,51 @@ and zero Fabric capacity. Local substitutes do not satisfy this criterion.
 
 - [x] Cross-project assets, real telemetry and supported governance/registration evidence.
 - [x] Offline tests, Azure deployment and clearly separated native/portal live verification.
+
+## F047 - Microsoft Foundry: Multimodal Decision 1.1
+
+**Type:** Feature
+**Status:** Implemented, Azure-deployed and native live-tested on 2026-12-01; 13 offline tests, type checks and Bicep checks passed
+**Demo:** [Multimodal decisions](./47-multimodal-decisions/README.md)
+
+### Acceptance criteria
+
+- [x] Standalone keyless model/project infrastructure, pinned dependencies and cleanup instructions.
+- [x] Native image assets, typed choice/noul, strict probability checks and exact synthetic ground truth.
+- [x] Explicit review policy with tested probability boundary and no calibration overclaim.
+- [x] Persist service request IDs, image fingerprints, usage, latency and non-passing partial reports.
+- [x] Integrate the shared runner and pass focused offline/Bicep checks.
+- [x] Deploy the isolated resources and pass every native visual decision gate.
+- [x] Repeat live at threshold 0.99 and defer a correctly classified square using its actual native probability.
+
+## F048 - Microsoft Foundry: Conversation-Level Evaluation
+
+**Type:** Feature
+**Status:** Implemented, Azure-deployed and native live-tested on 2026-12-01; 13 offline tests, type checks and Bicep checks passed
+**Demo:** [Conversation evaluation](./48-conversation-evaluation/README.md)
+
+### Acceptance criteria
+
+- [x] Standalone project/model, caller and project-identity inference permissions.
+- [x] Explicit native turn/conversation levels over identical synthetic transcripts.
+- [x] Require complete cloud evaluators, exact source-row correlation and aggregate consistency.
+- [x] Persist run IDs and support bounded polling, cancellation requests and no silent paid resubmission.
+- [x] Integrate the shared runner and pass focused offline/Bicep checks.
+- [x] Deploy and verify native completion/satisfaction contrast for resolved and unresolved cases.
+- [x] Preserve exact text through the service's single-text-part normalization and live-resume both runs without resubmission.
+
+## F049 - Microsoft Web IQ: Native Search and Browse
+
+**Type:** Feature
+**Status:** Implemented and Azure-deployed on 2026-12-01; 10 offline tests, type checks and Bicep checks passed; native runtime BLOCKED by missing Developer Portal key
+**Demo:** [Native Web IQ](./49-native-web-iq/README.md)
+
+### Acceptance criteria
+
+- [x] Dedicated documented Web IQ billing resource, scoped ARM Reader and no secret outputs.
+- [x] Direct bounded native Search/Browse, structured passages, matching provenance and trace IDs.
+- [x] Fail before shared-runner resource changes when runtime credential configuration is missing.
+- [x] Distinguish configuration, ARM, runtime and profile-binding evidence; no lab-3 fallback.
+- [x] Document paid-subscription/profile prerequisites, Bicep catalog limitation and cleanup.
+- [x] Deploy and read back the global G3 billing resource; ARM success does not prove runtime eligibility.
+- [ ] Complete the Developer Portal binding and verify native Search/Browse with a runtime credential.

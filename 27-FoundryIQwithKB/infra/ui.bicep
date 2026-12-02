@@ -100,6 +100,21 @@ param resilienceDeployment string = 'gpt-4.1-mini'
 param visionEndpoint string = ''
 param visionDeployment string = 'receipt-vision'
 param publicAccess bool = false
+@description('Allow authenticated viewers after the viewer-safe UI is deployed.')
+param allowAuthenticatedViewers bool = false
+@description('Enable the separate viewer-only classroom username and password login.')
+param enableStudentLogin bool = false
+param studentUsername string = 'student'
+@secure()
+param studentPassword string = ''
+param enableGoogleLogin bool = false
+param googleClientId string = ''
+@secure()
+param googleClientSecret string = ''
+param enableFacebookLogin bool = false
+param facebookAppId string = ''
+@secure()
+param facebookAppSecret string = ''
 
 resource foundry 'Microsoft.CognitiveServices/accounts@2025-06-01' existing = {
   name: foundryAccountName
@@ -173,6 +188,16 @@ resource app 'Microsoft.Web/sites@2023-12-01' = {
         { name: 'UI_APPROVAL_STATE_PATH', value: '/home/data/human-approval-ui/bookings.db' }
         { name: 'UI_PRESENTER_TENANT_ID', value: tenant().tenantId }
         { name: 'UI_PRESENTER_OBJECT_ID', value: allowedUserId }
+        { name: 'UI_ALLOW_AUTHENTICATED_VIEWERS', value: allowAuthenticatedViewers ? '1' : '0' }
+        { name: 'UI_STUDENT_LOGIN_ENABLED', value: enableStudentLogin ? '1' : '0' }
+        { name: 'UI_STUDENT_USERNAME', value: studentUsername }
+        { name: 'UI_STUDENT_PASSWORD', value: studentPassword }
+        { name: 'UI_SOCIAL_GOOGLE_ENABLED', value: allowAuthenticatedViewers && enableGoogleLogin ? '1' : '0' }
+        { name: 'UI_SOCIAL_GOOGLE_CLIENT_ID', value: googleClientId }
+        { name: 'UI_SOCIAL_GOOGLE_CLIENT_SECRET', value: googleClientSecret }
+        { name: 'UI_SOCIAL_FACEBOOK_ENABLED', value: allowAuthenticatedViewers && enableFacebookLogin ? '1' : '0' }
+        { name: 'UI_SOCIAL_FACEBOOK_APP_ID', value: facebookAppId }
+        { name: 'UI_SOCIAL_FACEBOOK_APP_SECRET', value: facebookAppSecret }
         { name: 'UI_ANALYST_PROJECT_ENDPOINT', value: analystProjectEndpoint }
         { name: 'UI_ANALYST_DEPLOYMENT', value: analystDeployment }
         { name: 'UI_HOSTED_AGENT_PROJECT_ENDPOINT', value: hostedAgentProjectEndpoint }
@@ -248,8 +273,12 @@ resource auth 'Microsoft.Web/sites/config@2023-12-01' = {
       requireAuthentication: true
       unauthenticatedClientAction: 'RedirectToLoginPage'
       redirectToProvider: 'azureActiveDirectory'
+      excludedPaths: concat(
+        allowAuthenticatedViewers || enableStudentLogin ? ['/sign-in'] : [],
+        enableStudentLogin ? ['/student', '/student/*'] : []
+      )
     }
-    identityProviders: {
+    identityProviders: union({
       azureActiveDirectory: {
         enabled: true
         registration: {
@@ -257,13 +286,29 @@ resource auth 'Microsoft.Web/sites/config@2023-12-01' = {
           clientSecretSettingName: 'OVERRIDE_USE_MI_FIC_ASSERTION_CLIENTID'
           openIdIssuer: '${environment().authentication.loginEndpoint}${tenant().tenantId}/v2.0'
         }
-        validation: {
+        validation: allowAuthenticatedViewers ? {} : {
           defaultAuthorizationPolicy: {
             allowedPrincipals: { identities: [allowedUserId] }
           }
         }
       }
-    }
+    }, allowAuthenticatedViewers && enableGoogleLogin ? {
+      google: {
+        enabled: true
+        registration: {
+          clientId: googleClientId
+          clientSecretSettingName: 'UI_SOCIAL_GOOGLE_CLIENT_SECRET'
+        }
+      }
+    } : {}, allowAuthenticatedViewers && enableFacebookLogin ? {
+      facebook: {
+        enabled: true
+        registration: {
+          appId: facebookAppId
+          appSecretSettingName: 'UI_SOCIAL_FACEBOOK_APP_SECRET'
+        }
+      }
+    } : {})
     login: { tokenStore: { enabled: true } }
     httpSettings: { requireHttps: true }
   }

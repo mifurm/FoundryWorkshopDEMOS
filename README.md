@@ -1,6 +1,6 @@
 # Foundry workshop demos
 
-A collection of **47 standalone labs (numbered 0-46)** for Microsoft Foundry and Microsoft
+A collection of **50 standalone labs (numbered 0-49)** for Microsoft Foundry and Microsoft
 Agent Framework. Each lab combines a small synthetic scenario, deployable
 infrastructure, Python code, tests, and presentation/cleanup instructions.
 Some orchestration runs locally; other labs create managed prompt agents,
@@ -8,6 +8,7 @@ hosted runtimes, or service-native tools. These are deliberately distinguished
 in the lab descriptions.
 
 - [Lab catalog](./demos.md): what each lab does and its implementation boundary.
+- [YouTube video ideas](./youtube-top-10.md): 10 beginner explainers and 10 advanced showcases, all under five minutes.
 - [Verification results](./tests.md): dated offline, deployment and live evidence.
 - [Backlog](./BACKLOG.md): acceptance criteria and remaining work.
 - [Cleanup](#remove-all-lab-resource-groups): preview and remove workshop resources.
@@ -31,12 +32,44 @@ does not by itself prove a live workflow.
 | Documents, audio and enterprise context | 26 vision, 34 Document Intelligence, 40 voice, 41 Content Understanding, 35 Work IQ |
 | Identity, deployment and fleet operations | 12 Entra Agent ID, 18 tracing, 24 publishing, 36 hosted code, 37 monitoring, 46 fleet governance |
 | Gateway response reuse | 7 semantic caching |
+| Post-Ignite 2026 first wave | 47 multimodal Decision 1.1, 48 conversation-level evaluation, 49 native Web IQ |
 
 This is a navigation guide, not a dependency chain. Start with one lab and
 check its prerequisites and latest live status before selecting the next.
 Private-network deployment, native File Search and general Teams/Copilot/A2A
 publication are not implemented as dedicated labs. Work IQ's specific A2A tool
 integration is not a general publication lab.
+
+## Post-Ignite 2026 additions
+
+The [scope review](./demos.md#post-ignite-2026-additions), dated 2026-12-01,
+identifies eight gaps from Ignite's official announcements, after removing
+overlap with the existing labs. The first implementation wave adds:
+
+- [47 - Multimodal Decision 1.1](./47-multimodal-decisions/README.md): native
+  image assets, typed probabilities, ground truth and application deferral.
+- [48 - Conversation evaluation](./48-conversation-evaluation/README.md):
+  native turn/conversation runs, outcome checks and persisted resumption.
+- [49 - Native Web IQ](./49-native-web-iq/README.md): the actual Search/Browse
+  APIs, separate Azure billing and Developer Portal credentials.
+
+These are CLI labs; the shared UI is unchanged. Labs 50-54 remain scoped
+roadmap items, not implemented runner selectors. See [verification](./tests.md)
+for separate offline, deployment and native live status.
+On 2026-12-01, all three ARM deployments passed and labs 47/48 passed native
+live gates. Lab 49 remains blocked by a missing Developer Portal runtime key;
+its deployed billing resource is not a native Search/Browse pass.
+
+```bash
+python3 deploy.py --demo 47 --demo 48 --prefix rg-foundry-ignite2026
+```
+
+Lab 48 refuses to overwrite an existing report with another paid submission;
+use its documented `--resume` command to inspect saved runs. Lab 49's
+credential-configuration preflight runs before any resource changes. Its
+first billing-resource/profile bootstrap uses the infrastructure-only
+instructions, and requires an enabled paid subscription rather than Azure
+credits. No tenant identity or profile key is created automatically.
 
 ## Deploy and test selected labs
 
@@ -138,7 +171,7 @@ start. Labs 32 and 42 have incompatible location requirements, so there is no
 single location that deploys the entire collection successfully. Select them
 in separate invocations and complete their manual connections first.
 
-Omitting `--demo` selects all 47 labs. This is not a supported single-region
+Omitting `--demo` selects all 50 labs. This is not a supported single-region
 end-to-end quick start for the current collection; use explicit selectors
 as shown above.
 
@@ -181,6 +214,10 @@ already running in Azure. Redeploy the infrastructure to update existing tags.
 The root runner also executes paid live demos, so use a lab's documented
 `az group create` and `az deployment group create` commands for infrastructure-only
 updates. Tag values must retain the exact casing shown above.
+The Web IQ provider normalizes its tag names to `securityControl` and
+`securityExemption` on readback. Azure tag-name operations are case-insensitive;
+the required values remain exactly `Ignore` and `StorageAccountKeyAccess`.
+The lab's Bicep still supplies the canonical names shown above.
 
 The script:
 
@@ -205,12 +242,16 @@ The script:
    Lab 27 also maps `searchResourceId`, `storageEndpoint`, and `storageResourceId`
    to `AZURE_SEARCH_RESOURCE_ID`, `AZURE_STORAGE_BLOB_ENDPOINT`, and
    `AZURE_STORAGE_RESOURCE_ID` for its portal-connected Blob knowledge base.
+   Lab 49 maps `webIqResourceId` to `WEBIQ_RESOURCE_ID` as declared billing
+   context; this does not independently verify the Developer Portal binding.
 6. Saves live output to `<demo>/.azure/demo.log` and stops with a nonzero exit code
    if any step fails. Newly assigned 403 access errors and 404
    `DeploymentNotFound` errors, plus explicit DNS name-resolution failures, are
    visibly retried at 30-second intervals, up to 11 attempts. Other errors
    (including TLS/certificate errors) fail immediately. Each retry restarts the
    demo, so prompts completed before the error may be sent again and incur charges.
+   Lab 48 instead resumes its saved evaluation report on those retries,
+   preserving existing native run IDs rather than submitting them again.
 
 If DNS failures persist, compare the endpoint in `<demo>/.azure/deployment.json`
 with the account's endpoints in Azure, then check your local DNS/VPN/network.
@@ -386,9 +427,12 @@ python3 -m unittest discover -s . -p 'test_deploy.py' -v
 These shared tests check discovery, configuration and deployment contracts;
 they do not call live Azure services. Each lab also has a `test_demo.py` suite.
 Run that suite from its lab folder after following its dependency setup.
-The latest recorded shared run is 37/38 passing, with one pre-existing
-lab-13 infrastructure tag-layout assertion failure; the new labs have
-178/178 passing local tests. See [results](./tests.md) for dates and limitations.
+The post-Ignite wave has **36/36 passing new-lab tests** and **42/42 shared
+checks with the tag assertion scoped to the new templates**. The full shared
+suite is 41/42: one pre-existing global tag test has seven legacy-template
+subfailures, all reproduced in Git HEAD. Those unrelated templates are
+unchanged. Type checks and Bicep build/lint pass for the new labs.
+See [results](./tests.md) for the exact validation scope and live limitations.
 
 ## Presenter reference material
 
@@ -408,7 +452,7 @@ Use [removeAll.sh](./removeAll.sh) with Bash, Azure CLI, and `jq`. Preview first
 ./removeAll.sh --subscription "<subscription-id>" --execute
 ```
 
-The script covers all 46 labs: root and standalone runner defaults, documented
+The script discovers all 50 labs: root and standalone runner defaults, documented
 manual/historical names, and saved deployment records for the selected subscription.
 Legacy output-only `deployment.json` files have no subscription/group metadata;
 the script warns and uses known group names instead. Add `--group` if such a

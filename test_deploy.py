@@ -203,7 +203,8 @@ class DeployTests(unittest.TestCase):
              "38-native-guardrails", "39-gateway-token-limits", "40-voice-agent",
              "41-content-understanding", "42-managed-harness-tool-search",
              "43-agent-routines", "44-evaluation-optimizer", "45-governed-iq",
-             "46-fleet-governance"],
+             "46-fleet-governance", "47-multimodal-decisions",
+             "48-conversation-evaluation", "49-native-web-iq"],
         )
 
     def test_storage_and_search_resource_outputs_override_stale_environment(self) -> None:
@@ -228,6 +229,16 @@ class DeployTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly one demo"):
             deploy.select_demos(demos, ["missing"])
 
+    def test_web_iq_resource_output_overrides_stale_profile_context(self) -> None:
+        outputs = {
+            "endpoint": {"value": "https://api.microsoft.ai/v3/"},
+            "webIqResourceId": {"value": "/subscriptions/sub/resourceGroups/lab/providers/Microsoft.WebIQ/accounts/demo"},
+        }
+        result = deploy.demo_environment(outputs, {"WEBIQ_RESOURCE_ID": "stale"})
+        self.assertEqual(result["WEBIQ_RESOURCE_ID"], outputs["webIqResourceId"]["value"])
+        with self.assertRaisesRegex(ValueError, "webIqResourceId"):
+            deploy.demo_environment({**outputs, "webIqResourceId": {"value": ""}}, {})
+
     def test_project_tenant_output_overrides_stale_environment(self) -> None:
         outputs = {
             "endpoint": {"value": "https://foundry.openai.azure.com/"},
@@ -248,7 +259,7 @@ class DeployTests(unittest.TestCase):
             int(number) for number in re.findall(r"^## F(\d{3}) - ",
                                                 (root / "BACKLOG.md").read_text(), re.MULTILINE)
         ]
-        self.assertEqual(proposals, list(range(0, 47)))
+        self.assertEqual(proposals, list(range(0, 50)))
         self.assertEqual(features, proposals)
         for demo in deploy.discover(root):
             with self.subTest(demo=demo.name):
@@ -355,6 +366,30 @@ class DeployTests(unittest.TestCase):
             self.assertTrue(any(command[-2:] == ["demo.py", "--preflight"] for command in commands))
             self.assertFalse(any(command[:2] == ["az", "group"] for command in commands))
             self.assertFalse(any(command[:2] == ["az", "provider"] for command in commands))
+
+    def test_web_iq_credentials_are_preflighted_before_resource_changes(self) -> None:
+        commands = []
+
+        def fake_run(command, **kwargs):
+            commands.append(command)
+            if command[:3] == ["az", "account", "show"]:
+                return json.dumps({"id": "sub", "name": "test", "user": {"type": "user"}})
+            if command[:3] == ["az", "bicep", "build"]:
+                return '{"resources": [{"type": "Microsoft.WebIQ/accounts"}]}'
+            if command[-2:] == ["demo.py", "--preflight"]:
+                raise RuntimeError("BLOCKED: WEBIQ_API_KEY is missing")
+            return ""
+
+        with (
+            patch("deploy.discover", return_value=[Path("49-native-web-iq")]),
+            patch("deploy.run", side_effect=fake_run),
+            redirect_stdout(io.StringIO()),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "WEBIQ_API_KEY"):
+                deploy.main(["--demo", "49", "--principal-id", "presenter"])
+        self.assertTrue(any(command[-2:] == ["demo.py", "--preflight"] for command in commands))
+        self.assertFalse(any(command[:2] == ["az", "group"] for command in commands))
+        self.assertFalse(any(command[:2] == ["az", "provider"] for command in commands))
 
     def test_unsupported_lab_region_fails_before_resource_changes(self) -> None:
         commands = []
@@ -717,6 +752,29 @@ class DeployTests(unittest.TestCase):
             ):
                 deploy.run_live(Path("/python"), demo, {})
             self.assertEqual(run.call_count, 11)
+
+    def test_conversation_live_retry_resumes_only_a_saved_report(self) -> None:
+        failure = subprocess.CompletedProcess(
+            [], 1, stdout="openai.PermissionDeniedError: Error code: 403"
+        )
+        success = subprocess.CompletedProcess([], 0, stdout="Native evaluations completed\n")
+        for saved_report in (False, True):
+            with self.subTest(saved_report=saved_report), tempfile.TemporaryDirectory() as directory:
+                demo = Path(directory) / "48-conversation-evaluation"
+                (demo / ".azure").mkdir(parents=True)
+                if saved_report:
+                    (demo / ".azure/live-results.json").write_text("{}")
+                with (
+                    patch("deploy.subprocess.run", side_effect=[failure, success]) as run,
+                    patch("deploy.time.sleep"),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    deploy.run_live(Path("/python"), demo, {})
+                self.assertEqual(run.call_args_list[0].args[0], ["/python", "demo.py"])
+                self.assertEqual(
+                    run.call_args_list[1].args[0],
+                    ["/python", "demo.py", "--resume"] if saved_report else ["/python", "demo.py"],
+                )
 
     def test_dns_failure_retries_then_succeeds(self) -> None:
         for message in (

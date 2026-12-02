@@ -77,6 +77,69 @@ class ToolSearchCleanupTests(unittest.IsolatedAsyncioTestCase):
                 await demo.toolbox_search(project, MagicMock(), "https://project.test", {})
         project.toolboxes.delete.assert_called_once()
 
+    async def test_keep_resources_still_cleans_up_failed_toolbox(self):
+        project = MagicMock()
+        with patch("demo.save", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                await demo.toolbox_search(project, MagicMock(), "https://project.test", {},
+                                          keep_resources=True)
+        project.toolboxes.delete.assert_called_once()
+
+
+class HarnessRetentionTests(unittest.TestCase):
+    def run_harness(self, *, keep_resources, completed=True):
+        project = MagicMock()
+        project.beta.skills.create_from_files.return_value.version = "1"
+        project.agents.get_version.return_value.as_dict.return_value = {
+            "definition": {
+                "harness": {"type": "microsoft_copilot_preview"},
+                "skills": [],
+            },
+            "instance_identity": {"principal_id": "agent-principal"},
+        }
+        ai = project.get_openai_client.return_value.__enter__.return_value
+        ai.conversations.create.return_value.id = "conversation-42"
+        ai.responses.create.return_value.status = "completed" if completed else "failed"
+        ai.responses.create.return_value.output_text = "NATIVE-SKILL-42"
+        report = {}
+        with patch("demo.verify_definition"), patch("demo.save"), \
+                patch("demo.subprocess.run") as run:
+            run.return_value.stdout = '{"id": "role-42"}'
+            if completed:
+                demo.managed_harness(project, {"deployment": "model", "projectResourceId": "project"},
+                                     report, keep_resources=keep_resources)
+            else:
+                with self.assertRaisesRegex(RuntimeError, "did not demonstrate"):
+                    demo.managed_harness(project, {"deployment": "model", "projectResourceId": "project"},
+                                         report, keep_resources=keep_resources)
+            role_calls = run.call_args_list
+        return project, ai, report, role_calls
+
+    def test_success_can_retain_all_harness_resources(self):
+        project, ai, report, role_calls = self.run_harness(keep_resources=True)
+        project.agents.delete.assert_not_called()
+        project.beta.skills.delete.assert_not_called()
+        ai.conversations.delete.assert_not_called()
+        self.assertEqual(len(role_calls), 1)
+        self.assertTrue(report["harness_retained"])
+        self.assertEqual(report["conversation_id"], "conversation-42")
+
+    def test_default_success_cleans_up(self):
+        project, ai, report, role_calls = self.run_harness(keep_resources=False)
+        project.agents.delete.assert_called_once()
+        project.beta.skills.delete.assert_called_once()
+        ai.conversations.delete.assert_called_once_with(conversation_id="conversation-42")
+        self.assertEqual(role_calls[-1].args[0][3], "delete")
+        self.assertNotIn("harness_retained", report)
+
+    def test_keep_resources_cleans_up_failed_harness(self):
+        project, ai, report, role_calls = self.run_harness(keep_resources=True, completed=False)
+        project.agents.delete.assert_called_once()
+        project.beta.skills.delete.assert_called_once()
+        ai.conversations.delete.assert_called_once_with(conversation_id="conversation-42")
+        self.assertEqual(role_calls[-1].args[0][3], "delete")
+        self.assertNotIn("harness_retained", report)
+
 
 if __name__ == "__main__":
     unittest.main()

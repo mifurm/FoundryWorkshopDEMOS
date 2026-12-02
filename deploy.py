@@ -96,6 +96,7 @@ def demo_environment(outputs: dict, base: dict[str, str]) -> dict[str, str]:
         ("searchResourceId", "AZURE_SEARCH_RESOURCE_ID"),
         ("storageEndpoint", "AZURE_STORAGE_BLOB_ENDPOINT"),
         ("storageResourceId", "AZURE_STORAGE_RESOURCE_ID"),
+        ("webIqResourceId", "WEBIQ_RESOURCE_ID"),
     ):
         if output in outputs:
             value = outputs[output].get("value")
@@ -109,8 +110,12 @@ def run_live(python: Path, demo: Path, environment: dict[str, str]) -> None:
     log = demo / ".azure" / "demo.log"
     for attempt in range(11):
         print(f"\nRunning live demo: {demo.name} (attempt {attempt + 1}/11)", flush=True)
+        command = [str(python), "demo.py"]
+        if (attempt and demo.name == "48-conversation-evaluation"
+                and (demo / ".azure/live-results.json").is_file()):
+            command.append("--resume")
         result = subprocess.run(
-            [str(python), "demo.py"], cwd=demo, env=environment,
+            command, cwd=demo, env=environment,
             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
         print(result.stdout, end="", flush=True)
@@ -235,6 +240,7 @@ def main(argv: list[str] | None = None) -> None:
         )
         if demo.name in (
             "21-permission-aware-retrieval", "31-native-agent-memory", "32-browser-runbook",
+            "49-native-web-iq",
         ):
             run([str(python), "demo.py", "--preflight"], cwd=demo)
         if demo.name in ("40-voice-agent", "41-content-understanding"):

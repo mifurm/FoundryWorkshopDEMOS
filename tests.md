@@ -4,12 +4,150 @@ This report contains **dated observations**, not a guarantee of current tenant
 access, model availability or resource health. Later feature-specific entries
 supersede earlier results for the same implementation. Offline tests, ARM
 deployment, actual native execution and portal verification are separate gates.
-The [catalog](./demos.md) describes all 47 labs (numbered 0-46); the
+The [catalog](./demos.md) describes all 50 labs (numbered 0-49); the
 [backlog](./BACKLOG.md) tracks acceptance criteria.
 
 The documentation review on 2026-11-03 reconciled existing evidence; it did not
 redeploy resources or repeat paid live tests. The later recovery checks below
 include new live executions and supersede older results for those runs.
+
+## Post-Ignite first-wave verification, 2026-12-01
+
+Compared the 47 existing labs with the official Ignite 2026 announcements,
+identified [eight distinct coverage gaps](./demos.md#post-ignite-2026-additions),
+and recorded their scope **before implementation**. Added three standalone
+labs, bringing the implemented catalog to 50. Proposed labs 50-54 remain
+roadmap scopes only; no training/GPU cluster or tenant-wide configuration
+was created for them.
+
+| New lab | Offline | Infrastructure | Native live result |
+| --- | --- | --- | --- |
+| [47 - Multimodal decisions](./47-multimodal-decisions/README.md) | 13 tests; Pyright and Bicep build/lint passed | ARM succeeded, East US 2; actual Decision 1.1 version 1 read back | **PASSED**: two three-image runs; correct choice/presence and real probability-based deferral |
+| [48 - Conversation evaluation](./48-conversation-evaluation/README.md) | 13 tests; Pyright and Bicep build/lint passed | ARM succeeded, East US 2; actual GPT-4.1-mini version 2025-04-14 read back | **PASSED**: both native evaluation levels completed; resolved/unresolved outcomes differ; saved-run resumption verified |
+| [49 - Native Web IQ](./49-native-web-iq/README.md) | 10 tests; Pyright and Bicep build/lint passed | ARM succeeded; global WebIQ.Grounding G3 resource | **BLOCKED**: missing WEBIQ_API_KEY; Developer Portal profile/binding and runtime billing eligibility not verified |
+
+These are CLI additions; no shared UI or pre-existing lab-42 changes were
+modified. No portal visual verification is claimed.
+
+### Lab 47: actual images, probabilities and deferral
+
+Resource group: `rg-foundry-ignite2026-multimodal-decisions-demo`.
+The separate DataZoneStandard deployment returned
+`microsoft-decision-1.1`, not a generative chat result. All three native shape
+choices and yes/no presence decisions matched the frozen visual ground truth.
+
+| Synthetic input | Native choice | Top probability | Presence probability | Action at 0.8 | Action at 0.99 |
+| --- | --- | --- | --- | --- | --- |
+| Circle | circle | 0.993691 | 0.993703 | ACCEPT | ACCEPT |
+| Square | square | 0.962825 | 0.984951 | ACCEPT | REVIEW |
+| Blank | unclear | 0.974631 | 0.039707 | REVIEW | REVIEW |
+
+The stricter run actually called Azure again and observed the same
+probabilities. The square's REVIEW is based on its real probability below
+0.99, not a local fault or fabricated cloud result. Each successful request
+reported 388 input and 2 output tokens. Request IDs, exact probabilities,
+image SHA-256 values and usage are retained in the lab's ignored
+`.azure/live-results.json` and `.azure/strict-threshold-results.json`.
+
+The first live attempt correctly failed HTTP 400 because 256x256 images are
+too small: the native service requires **at least 280 pixels on each side**.
+The implementation now generates 336x336 inputs, validates dimensions before
+inference, and tests both 279-pixel rejection and the exact 280-pixel boundary.
+This fix did not relax visual ground-truth or probability validation.
+Three synthetic pictures and two thresholds do not establish calibration,
+general vision quality or a performance/cost advantage.
+
+### Lab 48: native conversation outcomes and persistent resumption
+
+Resource group: `rg-foundry-ignite2026-conversation-evaluation-demo`.
+The dataset is explicitly hand-authored synthetic conversation data, not
+production traffic or new agent-generated answers. Its SHA-256 is
+`b45df5d0cbc5463190371bc91ac158ddd4db4c64cfd14cc19f7f7f7259d60682`.
+
+| Requested native level | Evaluation ID | Run ID |
+| --- | --- | --- |
+| turn | `eval_53b1bda1fba24a51b463859f0f17c6f2` | `evalrun_f96b5ab520ba461b94b2c87abb5f36e0` |
+| conversation | `eval_ba2a994c190c48eb85640d917ae43ba9` | `evalrun_1a7dfcceb92d4870bc2489b26b229537` |
+
+Both runs completed with **2 total, 1 passed, 1 failed, 0 errored and 0
+skipped** source rows. The failed row is the intentionally unresolved
+conversation, so this is expected negative-control evidence, not a failed
+demonstration. All three required evaluators returned completed results for
+each source row at both levels:
+
+- Resolved control: coherence **5**, task completion **1 / PASS**,
+  customer satisfaction **4**.
+- Unresolved case: coherence **2**, task completion **0 / FAIL**,
+  customer satisfaction **2**.
+
+Observed scores coincided across the two requested levels. This is not
+evidence that conversation evaluation always changes a score or is more
+accurate. Native report URLs and raw results remain in the ignored
+`.azure/live-results.json`; portal rendering was not tested.
+
+The service converted non-system content strings into single text-part
+arrays. The first strict readback failed visibly; the fix normalizes **only
+that equivalent encoding** for exact source comparison, retaining original
+text, roles, order and all other fields. Additional parts/fields and changed
+text remain failures, with focused regression tests. Raw native output is
+preserved rather than rewritten.
+
+The saved turn run was resumed after that fix rather than resubmitted.
+A subsequent live `--resume` check reused **both evaluation/run ID pairs**,
+submitted zero new paid runs, and passed again. The shared runner also
+resumes a saved lab-48 report during its recognized propagation/DNS retries.
+Fresh invocations cannot silently overwrite a report with another submission.
+
+### Lab 49: ARM pass is not runtime activation
+
+Resource group: `rg-foundry-ignite2026-native-web-iq-demo`.
+ARM deployment and independent readback succeeded for the global
+`Microsoft.WebIQ/accounts` resource `webiq-workshop-zornmip7ypnqy`,
+kind `WebIQ.Grounding`, SKU G3, API `2026-06-01-preview`.
+
+No Web IQ native Search/Browse request was made: no `WEBIQ_API_KEY` is
+configured. Connecting the resource in the Developer Portal, completing its
+required terms/profile setup and securely supplying its runtime credential
+remain external prerequisites. No key, tenant app or profile binding was
+invented or created automatically. Runtime billing eligibility remains
+unverified; ARM success does not prove it.
+
+Both the standalone preflight and an actual shared-runner invocation failed
+explicitly for the missing key. The latter stopped **before provider
+registration, resource-group creation or deployment**, as verified in its
+saved transcript. The separate infrastructure-only bootstrap is intentional.
+The existing lab-3 Web Search, a browser or local HTTP fetching was not used
+as a substitute.
+
+Web IQ normalizes tag names to `securityControl` / `securityExemption`.
+Readback verified the values exactly as `Ignore` /
+`StorageAccountKeyAccess`, using Azure's documented case-insensitive
+tag-name semantics. All six new Foundry account/project/model resources
+also passed actual state/model/tag readback. Per-lab
+`.azure/arm-verification.json` files retain this evidence.
+
+### Validation boundaries and retained resources
+
+- **36/36 new-lab tests passed** (13 + 13 + 10).
+- **42/42 shared tests passed with the tag assertion scoped to new
+  infrastructure.** The unmodified full suite is **41/42**: one global tag
+  test has seven pre-existing legacy-template subfailures. All seven were
+  reproduced from Git HEAD: UI/role-only templates in labs 0, 24, 27, 28
+  and 46 lack the test's assumed variable, and lab 13 does not put tags
+  immediately after its model declaration. They were not changed.
+- Pyright reports zero errors/warnings for the new demos/tests and shared
+  runner. Pylance MCP requests timed out; isolated local Pyright provided
+  the static check instead.
+- All three Bicep templates compiled and linted. Web IQ's one BCP081
+  suppression is documented and backed by live provider discovery and
+  successful ARM deployment, not guessed resource support.
+
+All three new resource groups remain deployed for inspection; billable
+resources and future model/evaluator/Web IQ usage require cleanup when no
+longer needed. No recurring trigger or paid training session was started.
+Each new lab documents exact-group cleanup and Web IQ's additional
+profile/key-revocation responsibility. Existing workshop resources and
+uncommitted UI/lab-42 work were left untouched.
 
 ## Recovery verification, 2026-11-09
 

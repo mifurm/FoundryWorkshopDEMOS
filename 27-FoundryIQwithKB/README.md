@@ -218,14 +218,18 @@ retrying an interrupted run.
 
 ### Azure-hosted UI
 
-The optional UI hosting template uses App Service authentication restricted to
-one presenter object ID. A system-assigned identity calls Foundry; a separate
-user-assigned identity provides a federated client assertion for sign-in. No
-presenter token or client secret is packaged. This is a single-presenter
-workshop UI, not document-level authorization or a production multi-user app.
-The Free App Service tier has limited compute and can sleep; model and Search
-charges still apply. The selected subscription must have Free Linux App Service
-quota in the hosting region, which may differ from the Foundry region.
+By default, the optional UI hosting template uses App Service authentication
+restricted to one presenter object ID. A system-assigned identity calls
+Foundry; a separate user-assigned identity provides a federated client
+assertion for sign-in. No presenter token or client secret is packaged.
+Optional sign-in can admit authenticated users as **viewers**, as described
+below. Viewers can browse and calculate the local lab 0 concepts, but cannot
+run Azure-backed exercises or read shared job results. The presenter retains
+those actions. This is not document-level authorization or a production
+multi-user app. The Free App Service tier has limited compute and can sleep;
+model and Search charges still apply. The selected subscription must have Free
+Linux App Service quota in the hosting region, which may differ from the
+Foundry region.
 
 Deploy the lab and run `demo.py` first. The following example creates a **new**
 Entra application registration as well as an App Service; it needs permission
@@ -276,6 +280,7 @@ cd ..
 zip -j -FS 27-FoundryIQwithKB/.azure/ui.zip 27-FoundryIQwithKB/requirements.txt
 zip 27-FoundryIQwithKB/.azure/ui.zip \
   27-FoundryIQwithKB/ui.py 27-FoundryIQwithKB/demo.py 27-FoundryIQwithKB/index.html \
+  27-FoundryIQwithKB/sign-in.html 27-FoundryIQwithKB/student-login.html \
   0-model-basics/demo.py 1-model-router/demo.py 2-workflow-agent/demo.py 3-webiq-agent/demo.py \
   4-agent-tools/demo.py 4-agent-tools/openapi.json \
   5-decision-model/demo.py 6-content-safety/demo.py 7-semantic-cache/demo.py \
@@ -323,6 +328,103 @@ Open `https://<web-app-name>.azurewebsites.net/` and sign in as the allowed
 presenter. Anonymous API requests must return 401; other users must be denied.
 Validate a real answer after login. A successful ARM deployment alone does not
 prove browser sign-in, managed-identity permissions, or live retrieval.
+
+#### Optional self-service sign-up
+
+The app delegates sign-in to App Service and Microsoft Entra External ID; it
+does not collect passwords or implement email verification. Google and
+Facebook sign in directly through App Service. A
+[B2B self-service sign-up flow](https://learn.microsoft.com/entra/external-id/self-service-sign-up-user-flow)
+in the existing workforce tenant can offer work accounts, personal Microsoft
+accounts, and email one-time passcodes. Setting up that flow requires tenant
+administrator permission and changes the tenant's guest sign-up policy.
+Review external collaboration, Conditional Access, privacy, and tenant billing
+policies first.
+
+1. In the Entra admin center, enable guest self-service sign-up through user
+   flows. Confirm [email one-time passcode](https://learn.microsoft.com/entra/external-id/one-time-passcode)
+   is enabled; it is a fallback when Entra cannot authenticate the address
+   using another identity method, not an unrestricted alternative for every
+   address.
+2. Register and publish separate provider applications following the App
+   Service instructions for [Google](https://learn.microsoft.com/azure/app-service/configure-authentication-provider-google)
+   and [Facebook](https://learn.microsoft.com/azure/app-service/configure-authentication-provider-facebook).
+   Register the exact `/.auth/login/google/callback` and
+   `/.auth/login/facebook/callback` URLs on this web app. Each provider needs
+   its own client ID and secret; provider review, privacy policy, and
+   data-deletion requirements may apply. Google Workspace policies may restrict
+   particular accounts. This direct Google provider avoids the workforce B2B
+   Google federation's Gmail-only limitation.
+3. Create a B2B self-service sign-up user flow selecting **Microsoft Entra ID**,
+   **Microsoft account**, and **Email one-time passcode** as available, and
+   associate it with the existing `$APP_ID` application. Personal Microsoft
+   accounts need to be selected separately. Existing presenter sign-in continues
+   through the same Entra application.
+4. **Before broadening sign-in**, deploy this version of `ui.py`,
+   `index.html`, and `sign-in.html` while the presenter allowlist is still
+   enabled. Inspect the hosted job state first and do not restart while a job
+   is running. In an authenticated presenter browser, verify `/api/session` reports
+   `{"hosted":true,"role":"presenter"}` and confirm the presenter can run a
+   permitted exercise. Anonymous API requests must still return 401.
+5. Redeploy `infra/ui.bicep` with **all** current `lab27-ui` parameters
+   preserved and add `allowAuthenticatedViewers=true`. For each configured
+   provider also pass `enableGoogleLogin=true`, `googleClientId`, and
+   `googleClientSecret`, or `enableFacebookLogin=true`, `facebookAppId`, and
+   `facebookAppSecret`. Supply secrets securely, preferably as
+   [Key Vault references](https://learn.microsoft.com/azure/app-service/app-service-key-vault-references)
+   with the app identity authorized to read them; never commit secrets. Retain
+   the provider parameters, including secure references, on every subsequent
+   deployment because the template replaces app settings. `/sign-in` reports
+   an error if an enabled provider's credentials are missing or an App Service
+   Key Vault reference is unresolved.
+
+   This removes the Entra presenter-only identity restriction and enables
+   the selected social providers. Any authenticated user admitted by these
+   providers can reach the UI; the backend restricts everyone except the
+   configured Entra presenter to viewer access and denies viewers when the
+   flag is off. It also rejects social providers that are not enabled. Only
+   `/sign-in` is excluded from App Service authentication. Do not enable this
+   setting with an older UI deployment, with Easy Auth disabled, or with a
+   route that bypasses App Service authentication.
+6. Share `https://<web-app-name>.azurewebsites.net/sign-in` and test each
+   configured provider and eligible email sign-up in a private
+   browser. Confirm each new account sees **Viewer**, can calculate concepts,
+   and receives 403 for `/api/job` and Azure exercise requests. Confirm the
+   presenter still has access. A user-flow or Bicep deployment alone does not
+   establish that provider sign-in works. To revert to presenter-only sign-in,
+   redeploy with `allowAuthenticatedViewers=false` and all existing parameters,
+   and verify that existing sessions are no longer accepted.
+
+#### Optional classroom username and password
+
+For an instructor-led session, share `https://<web-app-name>.azurewebsites.net/student/login`
+and one classroom account. The default username is `student`; use a unique,
+memorable passphrase of 12–128 characters and share it privately. There is no
+default password. Students can browse labs, diagrams and sample materials and
+run Lab 0's local concepts exercise. They cannot run live Azure exercises or
+see the presenter's results. The presenter continues to sign in through Entra
+at `/`. This option does not require enabling federated viewer access.
+
+To enable it, deploy the updated UI package first, leaving the presenter allowlist
+in place. Check for active hosted jobs before restarting the app. Then redeploy
+`infra/ui.bicep` with all existing `lab27-ui` parameters and
+`enableStudentLogin=true`. Optionally set `studentUsername` (letters, numbers,
+periods, hyphens and underscores only). Supply `studentPassword` as a secure
+parameter, preferably an App Service Key Vault reference. Never put the
+passphrase in source control or send it in chat. App Service authentication
+remains required for the presenter routes; classroom routes enforce their own
+viewer-only session. Verify both sign-ins in separate browser sessions.
+
+Classroom sessions last up to four hours and are held in the app process;
+keep this workshop deployment on one worker. After class, set
+`enableStudentLogin=false` and rotate or remove the password. Restarting the app
+clears existing classroom sessions.
+
+For a local preview, start `ui.py` with `UI_STUDENT_LOGIN_ENABLED=1` and
+`UI_STUDENT_PASSWORD` supplied through your shell environment, then open
+`http://127.0.0.1:8027/student/login`. The local `/` route is still the
+presenter preview; the student account protects only `/student/`.
+
 Removing the resource group deletes the hosting resources, but also delete the
 dedicated Entra application registration with `az ad app delete --id "$APP_ID"`.
 If labs 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23, 24, 25, 26, 28, 29, 30, 31, 33, 34, 36, 37, 38, 40, 41, 42, 44 or 46 were enabled, remove their separate role assignments as
