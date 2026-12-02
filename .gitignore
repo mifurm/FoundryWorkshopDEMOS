@@ -4,3 +4,5 @@ __pycache__/
 .env
 .azure/
 1-model-router/infra/main.json
+youtube/
+youtube-top-10.md
